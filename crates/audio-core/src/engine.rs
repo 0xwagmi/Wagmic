@@ -14,6 +14,7 @@ use anyhow::Result;
 
 use crate::bus::{BusFormat, Pcm};
 use crate::denoise::Config as DenoiseConfig;
+use crate::duck::{Config as DuckConfig, Ducker};
 use crate::input::AudioInput;
 use crate::mixer::{self, Mixer, Route, VoiceId, VoiceInfo};
 use crate::output::AudioOutput;
@@ -83,6 +84,14 @@ pub struct Engine {
     denoise: Arc<AtomicBool>,
     /// Knobs for the denoiser, shared with the reader thread.
     denoise_cfg: Arc<Mutex<DenoiseConfig>>,
+    /// A model loaded from disk; `None` means the built-in one.
+    denoise_model: Arc<Mutex<Option<nnnoiseless::RnnModel>>>,
+    /// Bumped when the model changes, so the reader thread rebuilds its state.
+    denoise_model_gen: Arc<AtomicU64>,
+    /// Ducking knobs, read by the writer thread once per block.
+    duck_cfg: Arc<Mutex<DuckConfig>>,
+    /// RMS level of the last captured mic block, in dBFS (f32 bits).
+    mic_level: Arc<AtomicU32>,
     running: Arc<AtomicBool>,
     next_id: AtomicU64,
     writer: Mutex<Option<JoinHandle<()>>>,
@@ -107,6 +116,10 @@ impl Engine {
             input_gain: Arc::new(AtomicU32::new(1.0f32.to_bits())),
             denoise: Arc::new(AtomicBool::new(false)),
             denoise_cfg: Arc::new(Mutex::new(DenoiseConfig::from_env())),
+            denoise_model: Arc::new(Mutex::new(None)),
+            denoise_model_gen: Arc::new(AtomicU64::new(0)),
+            duck_cfg: Arc::new(Mutex::new(DuckConfig::default())),
+            mic_level: Arc::new(AtomicU32::new((-90.0f32).to_bits())),
             running: Arc::new(AtomicBool::new(true)),
             next_id: AtomicU64::new(1),
             writer: Mutex::new(None),
@@ -128,9 +141,12 @@ impl Engine {
         outputs_rx: std::sync::mpsc::Receiver<OutputSwap>,
     ) {
         let block = BLOCK_FRAMES * self.format.channels as usize;
+        let rate = self.format.rate;
         let mixer = self.mixer.clone();
         let ring = self.input_ring.clone();
         let gain = self.input_gain.clone();
+        let duck_cfg = self.duck_cfg.clone();
+        let mic_level = self.mic_level.clone();
         let running = self.running.clone();
 
         let handle = thread::Builder::new()
@@ -142,6 +158,8 @@ impl Engine {
                 let mut mon_out: Option<Box<dyn AudioOutput>> = None;
                 let mut mic_buf = vec![0f32; block];
                 let mut mon_buf = vec![0f32; block];
+                let mut duck_mic = Ducker::new();
+                let mut duck_mon = Ducker::new();
                 while running.load(Ordering::Relaxed) {
                     // Swap in outputs requested by set_output/set_monitor.
                     while let Ok(swap) = outputs_rx.try_recv() {
@@ -158,6 +176,16 @@ impl Engine {
                             None
                         };
                         mx.render(&mut mic_buf, mon_slice);
+                    }
+                    // Duck the sounds, never the voice: the mic is added after
+                    // this, so it stays at full level while the mix steps back.
+                    {
+                        let level = f32::from_bits(mic_level.load(Ordering::Relaxed));
+                        let cfg = *duck_cfg.lock().unwrap();
+                        duck_mic.process(&mut mic_buf, level, cfg, rate);
+                        if mon_out.is_some() {
+                            duck_mon.process(&mut mon_buf, level, cfg, rate);
+                        }
                     }
                     // the live input goes to the mic bus only (not the monitor,
                     // which would echo your own voice back at you)
@@ -185,6 +213,9 @@ impl Engine {
         let format_channels = self.format.channels as usize;
         let denoise_on = self.denoise.clone();
         let denoise_cfg = self.denoise_cfg.clone();
+        let denoise_model = self.denoise_model.clone();
+        let denoise_model_gen = self.denoise_model_gen.clone();
+        let mic_level = self.mic_level.clone();
         let input = self.input.clone();
         let ring = self.input_ring.clone();
         let running = self.running.clone();
@@ -195,6 +226,7 @@ impl Engine {
                 let mut buf = vec![0f32; block];
                 let channels = format_channels;
                 let mut den = crate::denoise::Denoiser::new();
+                let mut model_gen = u64::MAX;
                 while running.load(Ordering::Relaxed) {
                     let n = {
                         let mut slot = input.lock().unwrap();
@@ -211,12 +243,29 @@ impl Engine {
                         }
                     };
                     if n > 0 {
+                        // Raw level, before denoising: the ducker wants to know
+                        // whether a voice is there, not how clean it is.
+                        let sum: f32 = buf[..n].iter().map(|s| s * s).sum();
+                        let rms = (sum / n as f32).sqrt();
+                        let db = 20.0 * rms.max(1e-6).log10();
+                        mic_level.store(db.to_bits(), Ordering::Relaxed);
+
+                        let gen = denoise_model_gen.load(Ordering::Relaxed);
+                        if gen != model_gen {
+                            let model = denoise_model.lock().unwrap().clone();
+                            den = match model {
+                                Some(m) => crate::denoise::Denoiser::with_model(m),
+                                None => crate::denoise::Denoiser::new(),
+                            };
+                            model_gen = gen;
+                        }
                         if denoise_on.load(Ordering::Relaxed) {
                             den.set_config(*denoise_cfg.lock().unwrap());
                             den.process(&mut buf[..n], channels);
                         }
                         ring.lock().unwrap().push(&buf[..n]);
                     } else {
+                        mic_level.store((-90.0f32).to_bits(), Ordering::Relaxed);
                         thread::sleep(INPUT_POLL);
                     }
                 }
@@ -289,6 +338,26 @@ impl Engine {
 
     pub fn denoise_config(&self) -> DenoiseConfig {
         *self.denoise_cfg.lock().unwrap()
+    }
+
+    /// Swap the denoiser's model. `None` restores the built-in one. The reader
+    /// thread rebuilds its state on the next block.
+    pub fn set_denoise_model(&self, model: Option<nnnoiseless::RnnModel>) {
+        *self.denoise_model.lock().unwrap() = model;
+        self.denoise_model_gen.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn set_ducking(&self, cfg: DuckConfig) {
+        *self.duck_cfg.lock().unwrap() = cfg;
+    }
+
+    pub fn ducking(&self) -> DuckConfig {
+        *self.duck_cfg.lock().unwrap()
+    }
+
+    /// RMS of the last captured mic block, in dBFS. -90 when the mic is idle.
+    pub fn mic_level_db(&self) -> f32 {
+        f32::from_bits(self.mic_level.load(Ordering::Relaxed))
     }
 
     pub fn set_input_gain(&self, gain: f32) {

@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use audio_core::bus::BusFormat;
 use audio_core::denoise::Config as DenoiseConfig;
+use audio_core::duck::Config as DuckConfig;
 use audio_core::engine::Engine;
 use audio_core::input::AudioInput;
 use audio_core::library::Folder;
@@ -292,6 +293,50 @@ fn set_denoise_config(
 #[tauri::command]
 fn denoise_config(state: tauri::State<'_, AppState>) -> DenoiseConfig {
     state.engine.denoise_config()
+}
+
+/// Load an RNNoise model from disk, or go back to the built-in one with `None`.
+/// Both `.rnn` and the text `.rnnn` Easy Effects uses are accepted.
+#[tauri::command]
+fn set_denoise_model(
+    state: tauri::State<'_, AppState>,
+    path: Option<String>,
+) -> Result<Option<String>, String> {
+    match path {
+        None => {
+            state.engine.set_denoise_model(None);
+            Ok(None)
+        }
+        Some(p) => {
+            let model = audio_core::denoise::load_model(Path::new(&p)).map_err(|e| e.to_string())?;
+            state.engine.set_denoise_model(Some(model));
+            log::info!("[mic] denoise model {p}");
+            Ok(Some(p))
+        }
+    }
+}
+
+#[tauri::command]
+fn set_ducking(state: tauri::State<'_, AppState>, cfg: DuckConfig) -> DuckConfig {
+    let cfg = DuckConfig {
+        enabled: cfg.enabled,
+        amount_db: cfg.amount_db.clamp(-40.0, 0.0),
+        threshold_db: cfg.threshold_db.clamp(-60.0, 0.0),
+        attack_ms: cfg.attack_ms.clamp(1.0, 500.0),
+        release_ms: cfg.release_ms.clamp(10.0, 3000.0),
+    };
+    state.engine.set_ducking(cfg);
+    cfg
+}
+
+#[tauri::command]
+fn ducking(state: tauri::State<'_, AppState>) -> DuckConfig {
+    state.engine.ducking()
+}
+
+#[tauri::command]
+fn mic_level(state: tauri::State<'_, AppState>) -> f32 {
+    state.engine.mic_level_db()
 }
 
 #[tauri::command]
@@ -2091,6 +2136,10 @@ pub fn run() {
             denoise_status,
             set_denoise_config,
             denoise_config,
+            set_denoise_model,
+            set_ducking,
+            ducking,
+            mic_level,
             input_status,
             play_test_tone,
             default_roots,

@@ -11,8 +11,10 @@
 //! to every channel. That queue is the entire added latency.
 
 use std::collections::VecDeque;
+use std::path::Path;
 
-use nnnoiseless::{DenoiseState, FRAME_SIZE};
+use anyhow::{anyhow, Result};
+use nnnoiseless::{DenoiseState, RnnModel, FRAME_SIZE};
 
 /// rnnoise works on `f32` values in the range of an `i16`, not on ±1.0. Feeding
 /// it normalised samples makes it see silence and pass everything through, which
@@ -125,9 +127,22 @@ impl Denoiser {
     /// Explicit config: used by tests, and by anything that wants to set the
     /// knobs without the environment.
     pub fn with_config(cfg: Option<Config>) -> Self {
+        Self::build(cfg, None)
+    }
+
+    /// A denoiser running a model loaded from disk instead of the built-in one.
+    pub fn with_model(model: RnnModel) -> Self {
+        Self::build(None, Some(model))
+    }
+
+    fn build(cfg: Option<Config>, model: Option<RnnModel>) -> Self {
         let cfg = cfg.unwrap_or_else(Config::from_env);
+        let state = match model {
+            Some(m) => DenoiseState::from_model(m),
+            None => DenoiseState::new(),
+        };
         Self {
-            state: DenoiseState::new(),
+            state,
             input: VecDeque::with_capacity(FRAME_SIZE * 2),
             output: VecDeque::with_capacity(FRAME_SIZE * 2),
             last: 0.0,
@@ -246,6 +261,28 @@ impl Denoiser {
     pub fn vad(&self) -> f32 {
         self.vad
     }
+}
+
+/// Read an RNNoise model from disk.
+///
+/// Accepts both formats people actually have: `nnnoiseless`'s binary `.rnn`,
+/// and the text `.rnnn` that Xiph's rnnoise and Easy Effects use. The text one
+/// is just the same bytes written as decimal numbers, so converting it here
+/// saves the user a Python step.
+pub fn load_model(path: &Path) -> Result<RnnModel> {
+    let bytes = std::fs::read(path)?;
+    let model = if bytes.starts_with(b"rnnoise-nu model file version 1") {
+        let text = std::str::from_utf8(&bytes)?;
+        let mut raw = Vec::new();
+        for token in text.lines().skip(1).flat_map(str::split_whitespace) {
+            let n: i32 = token.parse()?;
+            raw.push(n as u8);
+        }
+        RnnModel::from_bytes(&raw)
+    } else {
+        RnnModel::from_bytes(&bytes)
+    };
+    model.ok_or_else(|| anyhow!("not an RNNoise model"))
 }
 
 #[cfg(test)]

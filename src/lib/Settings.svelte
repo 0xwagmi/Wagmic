@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Check, Eye, EyeOff } from "$lib/icons";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
 
@@ -26,6 +27,24 @@
   export let onDenoise: (v: boolean) => void = () => {};
   export let denoiseCfg: DenoiseCfg = { wet_db: 0, vad: false, vad_thres: 0.5, release_frames: 2 };
   export let onDenoiseCfg: (c: DenoiseCfg) => void = () => {};
+  export let denoiseModel = "";
+  export let onDenoiseModel: (p: string) => void = () => {};
+  export let duckCfg: DuckCfg = {
+    enabled: false,
+    amount_db: -12,
+    threshold_db: -35,
+    attack_ms: 20,
+    release_ms: 300,
+  };
+  export let onDuckCfg: (c: DuckCfg) => void = () => {};
+
+  type DuckCfg = {
+    enabled: boolean;
+    amount_db: number;
+    threshold_db: number;
+    attack_ms: number;
+    release_ms: number;
+  };
 
   type DenoiseCfg = {
     wet_db: number;
@@ -50,6 +69,9 @@
   let helpOnline = false;
   let helpDiscord = false;
   let helpMic = false;
+  let modelError = "";
+
+  const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
   // The slider speaks percent; the engine speaks dB of wet signal.
   $: amount = denoiseCfg.wet_db <= -60 ? 0 : Math.round(100 * 10 ** (denoiseCfg.wet_db / 20));
@@ -67,6 +89,31 @@
   }
   function setRelease(ms: number) {
     onDenoiseCfg({ ...denoiseCfg, release_frames: Math.round(ms / 10) });
+  }
+
+  async function chooseModel() {
+    try {
+      const picked = await open({
+        multiple: false,
+        filters: [{ name: "RNNoise model", extensions: ["rnn", "rnnn"] }],
+      });
+      if (typeof picked !== "string") return;
+      await invoke("set_denoise_model", { path: picked });
+      onDenoiseModel(picked);
+      modelError = "";
+    } catch (e) {
+      modelError = String(e);
+    }
+  }
+
+  async function clearModel() {
+    try {
+      await invoke("set_denoise_model", { path: null });
+      onDenoiseModel("");
+      modelError = "";
+    } catch (e) {
+      modelError = String(e);
+    }
   }
 
   // what is on disk, so "clear" is an informed choice rather than a leap
@@ -348,6 +395,17 @@
           100% removes the most noise. Lower it if your voice sounds thin. The gate mutes between
           words; leave it off if it cuts you off.
         </p>
+        <div class="model-row">
+          <span>Model</span>
+          <span class="model-name" title={denoiseModel || "Built-in RNNoise model"}>
+            {denoiseModel ? base(denoiseModel) : "Built-in"}
+          </span>
+          <button class="act" onclick={() => void chooseModel()}>Choose…</button>
+          {#if denoiseModel}
+            <button class="act" onclick={() => void clearModel()}>Reset</button>
+          {/if}
+        </div>
+        {#if modelError}<p class="warn">{modelError}</p>{/if}
       </div>
     {/if}
     <p class="muted">
@@ -386,6 +444,66 @@
             restarts.
           </p>
         {/if}
+    {/if}
+  </section>
+
+  <section>
+    <h2>Ducking</h2>
+    <div class="row">
+      <button
+        class="toggle"
+        class:on={duckCfg.enabled}
+        role="switch"
+        aria-checked={duckCfg.enabled}
+        onclick={() => onDuckCfg({ ...duckCfg, enabled: !duckCfg.enabled })}
+      >
+        <span class="track"><span class="knob"></span></span>
+        <span>Lower sounds while I talk</span>
+      </button>
+    </div>
+    {#if duckCfg.enabled}
+      <div class="tune">
+        <label class="slider">
+          <span>Amount</span>
+          <input
+            type="range"
+            min="3"
+            max="30"
+            step="1"
+            value={Math.round(-duckCfg.amount_db)}
+            oninput={(e) => onDuckCfg({ ...duckCfg, amount_db: -+e.currentTarget.value })}
+          />
+          <b>{Math.round(-duckCfg.amount_db)} dB</b>
+        </label>
+        <label class="slider">
+          <span>Threshold</span>
+          <input
+            type="range"
+            min="-60"
+            max="-20"
+            step="1"
+            value={duckCfg.threshold_db}
+            oninput={(e) => onDuckCfg({ ...duckCfg, threshold_db: +e.currentTarget.value })}
+          />
+          <b>{Math.round(duckCfg.threshold_db)} dB</b>
+        </label>
+        <label class="slider">
+          <span>Release</span>
+          <input
+            type="range"
+            min="50"
+            max="1000"
+            step="10"
+            value={duckCfg.release_ms}
+            oninput={(e) => onDuckCfg({ ...duckCfg, release_ms: +e.currentTarget.value })}
+          />
+          <b>{Math.round(duckCfg.release_ms)} ms</b>
+        </label>
+        <p class="muted small">
+          Music and sounds step back while your mic hears speech, then return. Raise the threshold
+          if room noise keeps triggering it.
+        </p>
+      </div>
     {/if}
   </section>
 
@@ -601,6 +719,22 @@
     outline: 2px solid var(--accent-2);
     outline-offset: 4px;
   }
+
+  .model-row {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--text-3);
+  }
+  .model-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+  .warn { color: var(--warn, #d8a13a); font-size: 11.5px; margin: 0; }
   .ok { color: var(--ok); font-size: 12px; }
 
   /* maintenance rows: name on the left, one quiet action on the right */
