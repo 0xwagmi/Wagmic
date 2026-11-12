@@ -24,6 +24,15 @@
   export let onLastfm: (key: string, user: string) => void = () => {};
   export let denoise = false;
   export let onDenoise: (v: boolean) => void = () => {};
+  export let denoiseCfg: DenoiseCfg = { wet_db: 0, vad: false, vad_thres: 0.5, release_frames: 2 };
+  export let onDenoiseCfg: (c: DenoiseCfg) => void = () => {};
+
+  type DenoiseCfg = {
+    wet_db: number;
+    vad: boolean;
+    vad_thres: number;
+    release_frames: number;
+  };
 
   type MicStatus = {
     present: boolean;
@@ -41,6 +50,24 @@
   let helpOnline = false;
   let helpDiscord = false;
   let helpMic = false;
+
+  // The slider speaks percent; the engine speaks dB of wet signal.
+  $: amount = denoiseCfg.wet_db <= -60 ? 0 : Math.round(100 * 10 ** (denoiseCfg.wet_db / 20));
+  $: releaseMs = denoiseCfg.release_frames * 10;
+
+  function setAmount(v: number) {
+    const wet_db = v <= 0 ? -60 : Math.min(0, 20 * Math.log10(v / 100));
+    onDenoiseCfg({ ...denoiseCfg, wet_db });
+  }
+  function setGate(v: boolean) {
+    onDenoiseCfg({ ...denoiseCfg, vad: v });
+  }
+  function setThreshold(v: number) {
+    onDenoiseCfg({ ...denoiseCfg, vad_thres: v / 100 });
+  }
+  function setRelease(ms: number) {
+    onDenoiseCfg({ ...denoiseCfg, release_frames: Math.round(ms / 10) });
+  }
 
   // what is on disk, so "clear" is an informed choice rather than a leap
   let usage = { tracks_bytes: 0, tracks_files: 0, logs_bytes: 0 };
@@ -265,6 +292,64 @@
         <span>Noise reduction (RNNoise)</span>
       </button>
     </div>
+    {#if denoise}
+      <div class="tune">
+        <label class="slider">
+          <span>Strength</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value={amount}
+            oninput={(e) => setAmount(+e.currentTarget.value)}
+          />
+          <b>{amount}%</b>
+        </label>
+        <div class="row">
+          <button
+            class="toggle"
+            class:on={denoiseCfg.vad}
+            role="switch"
+            aria-checked={denoiseCfg.vad}
+            onclick={() => setGate(!denoiseCfg.vad)}
+          >
+            <span class="track"><span class="knob"></span></span>
+            <span>Noise gate</span>
+          </button>
+        </div>
+        {#if denoiseCfg.vad}
+          <label class="slider">
+            <span>Gate threshold</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={Math.round(denoiseCfg.vad_thres * 100)}
+              oninput={(e) => setThreshold(+e.currentTarget.value)}
+            />
+            <b>{Math.round(denoiseCfg.vad_thres * 100)}%</b>
+          </label>
+          <label class="slider">
+            <span>Gate release</span>
+            <input
+              type="range"
+              min="0"
+              max="500"
+              step="10"
+              value={releaseMs}
+              oninput={(e) => setRelease(+e.currentTarget.value)}
+            />
+            <b>{releaseMs} ms</b>
+          </label>
+        {/if}
+        <p class="muted small">
+          100% removes the most noise. Lower it if your voice sounds thin. The gate mutes between
+          words; leave it off if it cuts you off.
+        </p>
+      </div>
+    {/if}
     <p class="muted">
       Cleans your voice before it reaches the virtual mic, so Discord's own suppression can stay
       off. It would otherwise gate the sounds you play.
@@ -463,6 +548,59 @@
   }
   .toggle.on .knob { transform: translateX(14px); }
   .toggle:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 4px; border-radius: 6px; }
+
+  /* denoiser knobs: label, track, value — one line each */
+  .tune {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 420px;
+    margin: 12px 0 2px;
+  }
+  .slider {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr) 52px;
+    align-items: center;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--text-3);
+  }
+  .slider b {
+    font-weight: 500;
+    color: var(--text-2);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .slider input[type="range"] {
+    width: 100%;
+    height: 4px;
+    appearance: none;
+    -webkit-appearance: none;
+    background: var(--border);
+    border-radius: 2px;
+    outline: none;
+  }
+  .slider input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--accent-2);
+    cursor: pointer;
+  }
+  .slider input[type="range"]::-moz-range-thumb {
+    width: 13px;
+    height: 13px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent-2);
+    cursor: pointer;
+  }
+  .slider input[type="range"]:focus-visible {
+    outline: 2px solid var(--accent-2);
+    outline-offset: 4px;
+  }
   .ok { color: var(--ok); font-size: 12px; }
 
   /* maintenance rows: name on the left, one quiet action on the right */

@@ -73,6 +73,8 @@
   let retrigger = "layer";
   let companion = true;
   let denoise = false;
+  // RNNoise knobs: wet_db 0 = fully denoised, -60 = dry; release in 10 ms frames.
+  let denoiseCfg = { wet_db: 0, vad: false, vad_thres: 0.5, release_frames: 2 };
   // Online mode's personal layer (Last.fm); empty = key-less mode
   const inTauri = "__TAURI_INTERNALS__" in (window as unknown as object);
 
@@ -242,7 +244,7 @@
       LS_PREFS,
       JSON.stringify({
           target, monitorOn, monitorTarget, loop, masterGain,
-          micMix, micSource, micGain, retrigger, theme, companion, denoise,
+          micMix, micSource, micGain, retrigger, theme, companion, denoise, denoiseCfg,
           lastfmUser, lastfmTag, discord,
         }),
     );
@@ -758,6 +760,7 @@
         theme = p.theme ?? theme;
         companion = p.companion ?? companion;
         denoise = p.denoise ?? denoise;
+        denoiseCfg = p.denoiseCfg ?? denoiseCfg;
         discord = p.discord ?? discord;
         lastfmUser = p.lastfmUser ?? lastfmUser;
         lastfmTag = p.lastfmTag ?? lastfmTag;
@@ -780,7 +783,10 @@
       }
     }
     // Denoise is engine state, not UI state: restore it before any audio flows.
-    if (denoise) invoke("set_denoise", { on: true }).catch(() => {});
+    if (denoise) {
+      invoke("set_denoise", { on: true }).catch(() => {});
+      invoke("set_denoise_config", { cfg: denoiseCfg }).catch(() => {});
+    }
     // Master volume lives in the mixer (render time), so seed it from prefs.
     try {
       await invoke("set_master_gain", { gain: masterGain });
@@ -1143,9 +1149,16 @@
         savePrefs();
       }}
       {denoise}
+      {denoiseCfg}
       onDenoise={(v) => {
         denoise = v;
         invoke("set_denoise", { on: v }).catch(() => {});
+        if (v) invoke("set_denoise_config", { cfg: denoiseCfg }).catch(() => {});
+        savePrefs();
+      }}
+      onDenoiseCfg={(cfg) => {
+        denoiseCfg = cfg;
+        invoke("set_denoise_config", { cfg }).catch(() => {});
         savePrefs();
       }}
     />

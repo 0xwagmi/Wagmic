@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 
 use audio_core::bus::BusFormat;
+use audio_core::denoise::Config as DenoiseConfig;
 use audio_core::engine::Engine;
 use audio_core::input::AudioInput;
 use audio_core::library::Folder;
@@ -268,6 +269,29 @@ fn set_denoise(state: tauri::State<'_, AppState>, on: bool) -> bool {
 #[tauri::command]
 fn denoise_status(state: tauri::State<'_, AppState>) -> bool {
     state.engine.denoise_on()
+}
+
+/// The denoiser's knobs, live. `wet_db` is the dry/wet mix (0 = fully denoised,
+/// -60 = untouched), `vad` the gate, `vad_thres` its speech threshold, and
+/// `release_frames` the hangover in 10 ms frames.
+#[tauri::command]
+fn set_denoise_config(
+    state: tauri::State<'_, AppState>,
+    cfg: DenoiseConfig,
+) -> DenoiseConfig {
+    let cfg = DenoiseConfig {
+        wet_db: cfg.wet_db.clamp(-60.0, 0.0),
+        vad: cfg.vad,
+        vad_thres: cfg.vad_thres.clamp(0.0, 1.0),
+        release_frames: cfg.release_frames.clamp(0, 100),
+    };
+    state.engine.set_denoise_config(cfg);
+    cfg
+}
+
+#[tauri::command]
+fn denoise_config(state: tauri::State<'_, AppState>) -> DenoiseConfig {
+    state.engine.denoise_config()
 }
 
 #[tauri::command]
@@ -2065,6 +2089,8 @@ pub fn run() {
             set_input_gain,
             set_denoise,
             denoise_status,
+            set_denoise_config,
+            denoise_config,
             input_status,
             play_test_tone,
             default_roots,

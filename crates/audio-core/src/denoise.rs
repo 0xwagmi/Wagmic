@@ -48,7 +48,7 @@ pub struct Denoiser {
 ///
 /// All three are generic signal-processing techniques; this is an independent
 /// implementation in Rust, written from that description.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Config {
     /// 0 dB = fully denoised; at or below -60 dB the dry signal passes untouched
     pub wet_db: f32,
@@ -64,7 +64,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             wet_db: 0.0,
-            vad: true,
+            vad: false,
             vad_thres: 0.5,
             release_frames: 2, // 20 ms at 480-sample frames
         }
@@ -137,6 +137,15 @@ impl Denoiser {
             grace: cfg.release_frames,
             cfg,
         }
+    }
+
+    /// Replace the knobs while the stream is running. The next frame uses them.
+    pub fn set_config(&mut self, cfg: Config) {
+        self.cfg = cfg;
+    }
+
+    pub fn config(&self) -> Config {
+        self.cfg
     }
 
     /// Denoise an interleaved buffer in place. Returns the mean speech

@@ -13,6 +13,7 @@ use std::time::Duration;
 use anyhow::Result;
 
 use crate::bus::{BusFormat, Pcm};
+use crate::denoise::Config as DenoiseConfig;
 use crate::input::AudioInput;
 use crate::mixer::{self, Mixer, Route, VoiceId, VoiceInfo};
 use crate::output::AudioOutput;
@@ -80,6 +81,8 @@ pub struct Engine {
     input_gain: Arc<AtomicU32>,
     /// RNNoise on the live input. Toggled live; the reader thread picks it up.
     denoise: Arc<AtomicBool>,
+    /// Knobs for the denoiser, shared with the reader thread.
+    denoise_cfg: Arc<Mutex<DenoiseConfig>>,
     running: Arc<AtomicBool>,
     next_id: AtomicU64,
     writer: Mutex<Option<JoinHandle<()>>>,
@@ -103,6 +106,7 @@ impl Engine {
             input_ring: Arc::new(Mutex::new(InputRing::new(format.channels as usize))),
             input_gain: Arc::new(AtomicU32::new(1.0f32.to_bits())),
             denoise: Arc::new(AtomicBool::new(false)),
+            denoise_cfg: Arc::new(Mutex::new(DenoiseConfig::from_env())),
             running: Arc::new(AtomicBool::new(true)),
             next_id: AtomicU64::new(1),
             writer: Mutex::new(None),
@@ -180,6 +184,7 @@ impl Engine {
         let block = BLOCK_FRAMES * self.format.channels as usize;
         let format_channels = self.format.channels as usize;
         let denoise_on = self.denoise.clone();
+        let denoise_cfg = self.denoise_cfg.clone();
         let input = self.input.clone();
         let ring = self.input_ring.clone();
         let running = self.running.clone();
@@ -207,6 +212,7 @@ impl Engine {
                     };
                     if n > 0 {
                         if denoise_on.load(Ordering::Relaxed) {
+                            den.set_config(*denoise_cfg.lock().unwrap());
                             den.process(&mut buf[..n], channels);
                         }
                         ring.lock().unwrap().push(&buf[..n]);
@@ -274,6 +280,15 @@ impl Engine {
 
     pub fn denoise_on(&self) -> bool {
         self.denoise.load(Ordering::Relaxed)
+    }
+
+    /// Change the denoiser knobs without restarting the input stream.
+    pub fn set_denoise_config(&self, cfg: DenoiseConfig) {
+        *self.denoise_cfg.lock().unwrap() = cfg;
+    }
+
+    pub fn denoise_config(&self) -> DenoiseConfig {
+        *self.denoise_cfg.lock().unwrap()
     }
 
     pub fn set_input_gain(&self, gain: f32) {
