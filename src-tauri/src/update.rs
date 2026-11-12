@@ -30,15 +30,33 @@ fn parse(v: &str) -> Option<(u64, u64, u64)> {
 }
 
 fn first_lines(body: &str, max: usize) -> String {
-    body.lines()
+    let lines: Vec<&str> = body
+        .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .take(max)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(240)
-        .collect()
+        .collect();
+
+    let mut out: Vec<&str> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        // Markdown tables (the download matrix) read as noise in a small popup.
+        if line.starts_with('|') {
+            continue;
+        }
+        // A caption directly above a table, e.g. "Download the asset for your platform:".
+        if lines.get(i + 1).is_some_and(|next| next.starts_with('|')) {
+            continue;
+        }
+        let line = line.trim_start_matches(['-', '*', '•', ' ']).trim();
+        if line.is_empty() {
+            continue;
+        }
+        out.push(line);
+        if out.len() == max {
+            break;
+        }
+    }
+
+    out.join("\n").chars().take(240).collect()
 }
 
 pub fn check() -> Option<Update> {
@@ -90,6 +108,12 @@ mod tests {
     fn notes_drop_headings_and_stay_short() {
         let body = "## What's new\n\n- a thing\n- another\n\n- third\n";
         let out = first_lines(body, 2);
-        assert_eq!(out, "- a thing - another");
+        assert_eq!(out, "a thing\nanother");
+    }
+
+    #[test]
+    fn notes_skip_the_download_table() {
+        let body = "Fixes and things\n\nDownload the asset for your platform:\n\n| file | who |\n|---|---|\n| a.zip | you |\n";
+        assert_eq!(first_lines(body, 3), "Fixes and things");
     }
 }

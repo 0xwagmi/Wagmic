@@ -157,6 +157,15 @@
 
   // The socket may come up after we ask, or Discord may start later.
   onMount(() => {
+    // Dev-only: ?mockUpdate shows the update dialog without a real release.
+    if (import.meta.env.DEV && location.search.includes("mockUpdate")) {
+      update = {
+        version: "0.3.0",
+        url: "https://github.com/0xwagmi/Kakiri/releases",
+        notes: "Pad hotkeys now work on every tab\nPlaylists keep their order after a restart\nFixed the popup reading like a changelog",
+      };
+      return;
+    }
     if (!inTauri) return;
     // a slow, quiet check; failures mean nothing and show nothing
     void invoke<{ version: string; url: string; notes: string } | null>("update_check")
