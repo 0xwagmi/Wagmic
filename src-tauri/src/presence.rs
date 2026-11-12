@@ -1,4 +1,4 @@
-//! Discord Rich Presence: "Playing Kakiri" in the member list.
+//! Discord Rich Presence: "Listening to …" in the member list.
 //!
 //! This talks to the **local** Discord socket — no network, no bot token, no
 //! account access. Discord exposes a unix socket (or a named pipe on Windows) for
@@ -18,7 +18,8 @@ use std::thread;
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 
 /// Public app id, not a secret: it only names the application that Discord shows.
-/// Set `KAKIRI_DISCORD_CLIENT_ID` to test with your own app.
+/// Set `WAGMIFY_DISCORD_CLIENT_ID` to test with your own app (the old
+/// `KAKIRI_DISCORD_CLIENT_ID` still works).
 const CLIENT_ID: &str = "1468089810013913207";
 
 const RECONNECT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -61,7 +62,11 @@ fn sender() -> &'static Sender<Msg> {
 
 fn client_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
-    ID.get_or_init(|| std::env::var("KAKIRI_DISCORD_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.to_string()))
+    ID.get_or_init(|| {
+        std::env::var("WAGMIFY_DISCORD_CLIENT_ID")
+            .or_else(|_| std::env::var("KAKIRI_DISCORD_CLIENT_ID"))
+            .unwrap_or_else(|_| CLIENT_ID.to_string())
+    })
 }
 
 /// Show `now` on Discord, or clear it with `None`. Cheap: it only queues a message,
@@ -95,7 +100,7 @@ fn clip(s: &str) -> String {
 /// built here and dropped once Discord has the payload.
 fn set(client: &mut DiscordIpcClient, now: &Now) -> bool {
     let details = clip(&now.details);
-    let state = clip(if now.state.is_empty() { "Kakiri" } else { &now.state });
+    let state = clip(if now.state.is_empty() { "Wagmify" } else { &now.state });
     let image = now.image.as_deref().map(clip);
 
     // Listening, not Playing: this is a music player, and Discord says so.
@@ -114,7 +119,7 @@ fn set(client: &mut DiscordIpcClient, now: &Now) -> bool {
         a = a.assets(
             activity::Assets::new()
                 .large_image(image)
-                .large_text("Kakiri"),
+                .large_text("Wagmify"),
         );
     }
 

@@ -3,7 +3,7 @@
 //! Checked once at launch against the public GitHub releases, with no token and no
 //! telemetry: one request, no identifiers, and the app is just as usable if it
 //! fails. Note it asks for the release *list* rather than `/releases/latest` —
-//! that endpoint skips pre-releases, and every 0.x build of Kakiri is one.
+//! that endpoint skips pre-releases, and every 0.x build of Wagmify is one.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ pub struct Update {
     pub notes: String,
 }
 
-const REPO: &str = "0xwagmi/Kakiri";
+const REPO: &str = "0xwagmi/Wagmify";
 
 fn parse(v: &str) -> Option<(u64, u64, u64)> {
     let core = v.trim().trim_start_matches(['v', 'V']);
@@ -66,7 +66,7 @@ pub fn check() -> Option<Update> {
         .ok()?;
     let raw = client
         .get(format!("https://api.github.com/repos/{REPO}/releases?per_page=10"))
-        .header("User-Agent", "Kakiri")
+        .header("User-Agent", "Wagmify")
         .header("Accept", "application/vnd.github+json")
         .send()
         .ok()?

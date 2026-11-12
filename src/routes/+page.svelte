@@ -173,7 +173,7 @@
     if (import.meta.env.DEV && location.search.includes("mockUpdate")) {
       update = {
         version: "0.3.0",
-        url: "https://github.com/0xwagmi/Kakiri/releases",
+        url: "https://github.com/0xwagmi/Wagmify/releases",
         notes: "Pad hotkeys now work on every tab\nPlaylists keep their order after a restart\nFixed the popup reading like a changelog",
       };
       return;

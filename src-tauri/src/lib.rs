@@ -1077,6 +1077,22 @@ struct SavedTrack {
     has_meta: bool,
 }
 
+/// Write a playlist backup to the path the user picked in the save dialog.
+///
+/// The frontend owns the format (it is the one that has to read it back), so this
+/// is only the disk half: take the text, put it where it was asked for.
+#[tauri::command]
+fn playlists_export(path: String, json: String) -> Result<(), String> {
+    std::fs::write(&path, json).map_err(|e| format!("could not write {path}: {e}"))
+}
+
+/// Read a playlist backup. Validation is the frontend's job: it knows what a
+/// playlist looks like and can say so in a sentence next to the button.
+#[tauri::command]
+fn playlists_import(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("could not read {path}: {e}"))
+}
+
 /// The Saved playlist, read from disk rather than remembered by the UI.
 ///
 /// Local storage drifted from reality the moment a file was deleted or added by
@@ -2161,6 +2177,8 @@ pub fn run() {
             secret_get,
             secret_set,
             online_saved,
+            playlists_export,
+            playlists_import,
             online_lookup,
             online_cache_state,
             online_charts,

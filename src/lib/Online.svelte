@@ -8,9 +8,13 @@
     newPlaylist,
     withTrack,
     withoutTrack,
+    playlistsBackup,
+    parsePlaylistsBackup,
+    mergePlaylists,
     type Playlist,
   } from "./playlists";
   import { invoke } from "@tauri-apps/api/core";
+  import { save as saveDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
   import {
     ListPlus,
     Search,
@@ -27,6 +31,7 @@
     Music,
     ListMusic,
     Download,
+    Upload,
       Bookmark,
     Check,
     Trash2,
@@ -133,6 +138,8 @@
   /** pending deletion, waiting for confirmation */
   let pendingDelete: Track[] | null = null;
   let notice = "";
+  /** a notice that reports a failure, so it does not wear a check mark */
+  let noticeBad = false;
   let covers: Record<string, string> = {};
 
   // queue
@@ -263,8 +270,7 @@ function clearRecent() {
     /* storage blocked: the list is already empty in memory */
   }
   if (collection.kind === "recent") rows = [];
-  notice = "History cleared";
-  setTimeout(() => (notice = ""), 2500);
+  flash("History cleared", false, 2500);
 }
 
 /** A playlist holds identities, so a track lives there with or without a save. */
@@ -284,6 +290,65 @@ function savePlaylists(next: Playlist[]) {
   playlists = next;
   writePlaylists(next);
   if (collection.kind === "playlist") rows = playlistRows(collection.playlist ?? "");
+}
+
+/** One notice at a time, and it clears itself; errors stay a little longer. */
+function flash(msg: string, bad = false, ms = 3000) {
+  notice = msg;
+  noticeBad = bad;
+  setTimeout(() => {
+    if (notice === msg) notice = "";
+  }, ms);
+}
+
+/** `wagmify-playlists-2026-11-12.json`: a name that sorts by date in a folder. */
+function backupName(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `wagmify-playlists-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
+}
+
+async function backupPlaylists() {
+  if (!inTauri) return;
+  if (!playlists.length) {
+    flash("There are no playlists to back up yet", true);
+    return;
+  }
+  try {
+    const path = await saveDialog({
+      title: "Back up playlists",
+      defaultPath: backupName(),
+      filters: [{ name: "Playlist backup", extensions: ["json"] }],
+    });
+    if (!path) return;
+    await invoke("playlists_export", { path, json: playlistsBackup(playlists) });
+    const n = playlists.length;
+    flash(`Backed up ${n} playlist${n === 1 ? "" : "s"}`);
+  } catch (e) {
+    flash(`Could not back up your playlists: ${e}`, true, 5000);
+  }
+}
+
+async function restorePlaylists() {
+  if (!inTauri) return;
+  try {
+    const picked = await openDialog({
+      title: "Import playlists",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Playlist backup", extensions: ["json"] }],
+    });
+    if (!picked || Array.isArray(picked)) return;
+    const text = await invoke<string>("playlists_import", { path: picked });
+    const incoming = parsePlaylistsBackup(text);
+    const before = playlists.length;
+    savePlaylists(mergePlaylists(playlists, incoming));
+    const added = playlists.length - before;
+    if (added) flash(`Imported ${added} playlist${added === 1 ? "" : "s"}`);
+    else flash(`Merged tracks from ${incoming.length} playlist${incoming.length === 1 ? "" : "s"}`);
+  } catch (e) {
+    flash(e instanceof Error ? e.message : `Could not read that file: ${e}`, true, 5000);
+  }
 }
 
 function openAdd(t: Track | null) {
@@ -306,8 +371,7 @@ function addTo(id: string, t: Track) {
   const name = playlists.find((p) => p.id === id)?.name ?? "playlist";
   pickFor = null;
   addOpen = false;
-  notice = `Added to ${name}`;
-  setTimeout(() => (notice = ""), 2400);
+  flash(`Added to ${name}`, false, 2400);
 }
 
 function makePlaylist() {
@@ -327,8 +391,7 @@ function dropPlaylist(id: string) {
 function removeFromPlaylist(t: Track) {
   if (collection.kind !== "playlist" || !collection.playlist) return;
   savePlaylists(withoutTrack(playlists, collection.playlist, t));
-  notice = "Removed from playlist";
-  setTimeout(() => (notice = ""), 2000);
+  flash("Removed from playlist", false, 2000);
 }
 
 function remember(t: Track) {
@@ -670,9 +733,8 @@ async function save(t: Track) {
     };
     saved = [entry, ...saved.filter((s) => `${s.artist}\u0000${s.title}` !== key)];
     await refreshSaved();
-    notice = `Saved to your library · ${t.artist} — ${t.title}`;
+    flash(`Saved to your library · ${t.artist} — ${t.title}`, false, 3000);
     onChanged();
-    setTimeout(() => (notice = ""), 3000);
   } catch (e) {
     error = failure(e);
   } finally {
@@ -781,9 +843,8 @@ async function confirmDelete() {
   await refreshSaved();
   if (collection.kind === "saved") rows = saved;
   if (removed) {
-    notice = removed === 1 ? "Removed from your library" : `Removed ${removed} tracks`;
+    flash(removed === 1 ? "Removed from your library" : `Removed ${removed} tracks`, false, 2600);
     onChanged(); // let the Library view rescan
-    setTimeout(() => (notice = ""), 2600);
   }
 }
 
@@ -906,7 +967,25 @@ onDestroy(() => {
     <div class="rail-group">
       <span class="rail-label">
         Your playlists
-        <button class="rail-add" onclick={() => openAdd(null)} title="New playlist">+</button>
+        <span class="rail-acts">
+          <button
+            class="rail-btn"
+            onclick={() => void restorePlaylists()}
+            disabled={!inTauri}
+            title="Import playlists from a backup file"
+          >
+            <Download size={11} />
+          </button>
+          <button
+            class="rail-btn"
+            onclick={() => void backupPlaylists()}
+            disabled={!inTauri || !playlists.length}
+            title="Back up playlists to a file"
+          >
+            <Upload size={11} />
+          </button>
+          <button class="rail-add" onclick={() => openAdd(null)} title="New playlist">+</button>
+        </span>
       </span>
       {#if !playlists.length}
         <p class="rail-empty">Group tracks you like, saved or not.</p>
@@ -957,7 +1036,10 @@ onDestroy(() => {
     </div>
 
       {#if notice}
-        <div class="notice ok"><Check size={13} /><p>{notice}</p></div>
+        <div class="notice ok" class:bad={noticeBad}>
+          {#if noticeBad}<TriangleAlert size={13} />{:else}<Check size={13} />{/if}
+          <p>{notice}</p>
+        </div>
       {/if}
 
     {#if !inTauri}
@@ -1378,12 +1460,30 @@ onDestroy(() => {
   }
   .rail-group { display: flex; flex-direction: column; gap: 1px; }
   .rail-label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     font-size: 10px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--text-3);
     padding: 0 8px 6px;
   }
+  .rail-acts { display: flex; align-items: center; gap: 1px; margin-left: auto; }
+  .rail-btn {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-3);
+    cursor: pointer;
+  }
+  .rail-btn:hover:not(:disabled) { background: var(--panel-3); color: var(--text); }
+  .rail-btn:disabled { opacity: 0.4; cursor: default; }
   .rail-item {
     display: flex;
     align-items: center;
@@ -2094,6 +2194,7 @@ onDestroy(() => {
 
   .notice.ok { color: var(--text-2); padding: 8px 2px; }
   .notice.ok p { margin: 0; color: var(--text-2); }
+  .notice.ok.bad, .notice.ok.bad p { color: var(--danger, #f85149); }
 
   .scrim {
     position: fixed;
@@ -2173,7 +2274,6 @@ onDestroy(() => {
   .dlg-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
   .rail-add {
-    margin-left: auto;
     width: 16px;
     height: 16px;
     padding: 0;

@@ -57,7 +57,7 @@
     <header class="head">
       <CatMark size={44} />
       <div class="id">
-        <span class="name">Kakiri</span>
+        <span class="name">Wagmify</span>
         {#if version}<span class="ver">Version {version}</span>{/if}
       </div>
     </header>

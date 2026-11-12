@@ -4,6 +4,20 @@ All notable changes to Wagmify are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Back up and import playlists.** Two small buttons next to "Your playlists" write
+  every list to a JSON file and read one back. Importing adds to what is already
+  there: a list with the same name is extended with the tracks it does not have yet,
+  so a stray import cannot erase a playlist you made.
+
+### Fixed
+
+- The Discord presence still introduced itself as Kakiri. The state line and cover
+  tooltip now say Wagmify, and the update check points at `0xwagmi/Wagmify` again.
+
 ## [0.2.1]
 
 ### Added
