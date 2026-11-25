@@ -16,7 +16,7 @@
   import MiniPlayer from "$lib/MiniPlayer.svelte";
   import { readPads, registerHotkeys, padForAccelerator } from "$lib/pads";
   import {
-    Mic, Headphones, Music, Square, TriangleAlert, X, Plus, Repeat, Cog, Volume2, Download, Folder, FolderOpen,
+    Mic, Headphones, Music, Square, X, Plus, Repeat, Cog, Volume2, Download, Folder, FolderOpen,
   } from "$lib/icons";
 
   type Sound = {
@@ -94,6 +94,9 @@
   // Discord presence: a toggle, plus the last thing we sent so we only talk to
   // Discord when the story actually changes.
   let discord = false;
+  // Discord only draws the little app icon in the member list for "playing"
+  // activities, so this also picks the wording: on = "Playing Wagmify".
+  let discordIcon = true;
   let discordOk = true;
   // A small player for local files: same sounds, but one at a time, with a queue.
   // Kept apart from the soundboard path so layering still works as before.
@@ -144,6 +147,11 @@
   let busy = false;
   let toast = "";
   let toastAction: { label: string; run: () => void } | null = null;
+  // Banners are advice, not errors: once read, they should stay read. The mic
+  // one is a one-time thing; the "not your virtual mic" one is remembered per
+  // output, because that is the choice it is about.
+  let noMicDismissed = false;
+  let targetNoticeDismissedFor = "";
   let poll: ReturnType<typeof setInterval>;
 
   function flash(msg: string, action: { label: string; run: () => void } | null = null) {
@@ -165,7 +173,7 @@
    * pads/library voice count, otherwise that Wagmify is open. It only sends when the
    * text changes, so a paused track does not rewrite the presence on every tick.
    */
-  $: if (inTauri) void pushPresence(discord, onlineNow, voices.length);
+  $: if (inTauri) void pushPresence(discord, discordIcon, onlineNow, voices.length);
 
   // The socket may come up after we ask, or Discord may start later.
   onMount(() => {
@@ -216,7 +224,12 @@
     ? { title: onlineNow.title, artist: onlineNow.artist, artwork: onlineNow.artwork }
     : null;
 
-  async function pushPresence(on: boolean, now: typeof onlineNow, voiceCount: number) {
+  async function pushPresence(
+    on: boolean,
+    icon: boolean,
+    now: typeof onlineNow,
+    voiceCount: number,
+  ) {
     let details: string | null = null;
     let state = "";
     let started: number | null = null;
@@ -239,11 +252,18 @@
       }
     }
 
-    const sig = JSON.stringify([details, state, started, ends, image]);
+    const sig = JSON.stringify([details, state, started, ends, image, icon]);
     if (sig === presenceSent) return;
     presenceSent = sig;
     try {
-      discordOk = await invoke<boolean>("presence_set", { details, state, started, ends, image });
+      discordOk = await invoke<boolean>("presence_set", {
+        details,
+        state,
+        started,
+        ends,
+        image,
+        icon,
+      });
     } catch {
       discordOk = false;
     }
@@ -256,7 +276,8 @@
           target, monitorOn, monitorTarget, loop, masterGain,
           micMix, micSource, micGain, retrigger, theme, companion, denoise, denoiseCfg,
           denoiseModel, duckCfg,
-          lastfmUser, lastfmTag, discord,
+          lastfmUser, lastfmTag, discord, discordIcon,
+          noMicDismissed, targetNoticeDismissedFor,
         }),
     );
   }
@@ -775,6 +796,9 @@
         denoiseModel = p.denoiseModel ?? denoiseModel;
         duckCfg = p.duckCfg ?? duckCfg;
         discord = p.discord ?? discord;
+        discordIcon = p.discordIcon ?? discordIcon;
+        noMicDismissed = p.noMicDismissed ?? noMicDismissed;
+        targetNoticeDismissedFor = p.targetNoticeDismissedFor ?? targetNoticeDismissedFor;
         lastfmUser = p.lastfmUser ?? lastfmUser;
         lastfmTag = p.lastfmTag ?? lastfmTag;
         // The key used to live here in plain text. Move it to the backend's secret
@@ -1008,26 +1032,41 @@
     </div>
   </header>
 
-  {#if !mic?.present}
+  {#if !mic?.present && !noMicDismissed}
     <div class="banner">
-      No virtual mic yet.
-      {#if mic?.can_manage}
-        <button class="link" onclick={createMic}>Create “Soundboard Mic”</button>
-        <span class="muted">or</span>
-        <button class="link" onclick={installMic}>keep it across restarts</button>
-      {:else}
-        Install VB-CABLE (Windows) or <code>brew install blackhole-2ch</code> (macOS), then pick it as output.
-      {/if}
-      Then Discord → Voice &amp; Video → Input Device → it, and turn <b>off</b> Noise Suppression / Echo Cancellation / AGC.
-      You can still <b>preview</b> sounds locally with <Headphones size={13} />.
+      <div class="banner-body">
+        No virtual mic yet.
+        {#if mic?.can_manage}
+          <button class="link" onclick={createMic}>Create “Soundboard Mic”</button>
+          <span class="muted">or</span>
+          <button class="link" onclick={installMic}>keep it across restarts</button>
+        {:else}
+          Install VB-CABLE (Windows) or <code>brew install blackhole-2ch</code> (macOS), then pick it as output.
+        {/if}
+        Then Discord → Voice &amp; Video → Input Device → it, and turn <b>off</b> Noise Suppression / Echo Cancellation / AGC.
+        You can still <b>preview</b> sounds locally with <Headphones size={13} />.
+      </div>
+      <button class="close" aria-label="Dismiss" title="Dismiss" onclick={() => { noMicDismissed = true; savePrefs(); }}>
+        <X size={13} />
+      </button>
     </div>
   {/if}
 
-  {#if mic?.present && !targetOk}
-    <div class="banner warn">
-      <TriangleAlert size={13} /> Sounds are going to <b>{targetSink ? targetSink.label : "default sink"}</b>, which is
-      <b>not your virtual mic</b> — Discord won't hear them.
-      <button class="link" onclick={useSoundboardMic}>Send to Soundboard Mic</button>
+  {#if mic?.present && !targetOk && targetNoticeDismissedFor !== target}
+    <div class="banner info">
+      <div class="banner-body">
+        Sending to <b>{targetSink ? targetSink.label : "default sink"}</b> — you'll hear it, but
+        Discord only hears your virtual mic.
+        <button class="link" onclick={useSoundboardMic}>Send to Soundboard Mic</button>
+      </div>
+      <button
+        class="close"
+        aria-label="Dismiss"
+        title="Don't mention this output again"
+        onclick={() => { targetNoticeDismissedFor = target; savePrefs(); }}
+      >
+        <X size={13} />
+      </button>
     </div>
   {/if}
 
@@ -1147,7 +1186,12 @@
       onRemoveMic={removeMic}
       {companion}
       {discord}
+      {discordIcon}
       {discordOk}
+      onDiscordIcon={(v) => {
+        discordIcon = v;
+        savePrefs();
+      }}
       onDiscord={(v) => {
         discord = v;
         savePrefs();
@@ -1440,11 +1484,25 @@
   button.x { background: none; color: var(--muted); padding: 0 4px; }
 
   .banner {
-    background: #2a2417; color: #f5d98b; font-size: 12.5px;
-    padding: 8px 16px; border-bottom: 1px solid #3a3320;
+    display: flex; align-items: flex-start; gap: 12px;
+    background: #241f14; color: #e8d5a0; font-size: 12.5px; line-height: 1.55;
+    padding: 9px 14px 9px 16px; border-bottom: 1px solid #332d1c;
+    box-shadow: inset 2px 0 0 rgb(214 178 92 / 0.5);
   }
-  .banner.warn { background: #3a1d1d; color: #f2a6a6; border-bottom-color: #5a2a2a; }
+  /* "this is how it works", not "something broke" — quiet, no red */
+  .banner.info {
+    background: #1e2229; color: #b9c2cf; border-bottom-color: #2a303a;
+    box-shadow: inset 2px 0 0 rgb(120 137 160 / 0.45);
+  }
+  .banner-body { flex: 1; min-width: 0; }
   .banner code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  button.close {
+    flex: none; background: none; border: 0; color: inherit; opacity: 0.55;
+    padding: 3px; margin: -3px -6px -3px 0; border-radius: 6px; line-height: 0;
+    transition: opacity 120ms ease, background 120ms ease;
+  }
+  button.close:hover { opacity: 1; background: rgb(255 255 255 / 0.08); }
+  button.close:focus-visible { opacity: 1; outline: 2px solid var(--accent-2); outline-offset: 1px; }
 
   .layout { flex: 1; display: flex; min-height: 0; }
   .sidebar {

@@ -1189,6 +1189,7 @@ fn presence_set(
     started: Option<i64>,
     ends: Option<i64>,
     image: Option<String>,
+    icon: Option<bool>,
 ) -> bool {
     crate::presence::show(details.map(|details| crate::presence::Now {
         details,
@@ -1196,6 +1197,7 @@ fn presence_set(
         started,
         ends,
         image: image.filter(|i| !i.is_empty()),
+        icon: icon.unwrap_or(true),
     }));
     crate::presence::connected()
 }

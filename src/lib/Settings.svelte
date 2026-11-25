@@ -19,6 +19,8 @@
   export let onCompanion: (v: boolean) => void = () => {};
   export let discord = false;
   export let onDiscord: (v: boolean) => void = () => {};
+  export let discordIcon = true;
+  export let onDiscordIcon: (v: boolean) => void = () => {};
   export let discordOk = true;
   export let lastfmKey = "";
   export let lastfmUser = "";
@@ -304,6 +306,20 @@
         <span>{discord ? "Shown in your profile" : "Off"}</span>
       </button>
     </div>
+    {#if discord}
+      <div class="row sub">
+        <button
+          class="toggle"
+          class:on={discordIcon}
+          role="switch"
+          aria-checked={discordIcon}
+          onclick={() => onDiscordIcon(!discordIcon)}
+        >
+          <span class="track"><span class="knob"></span></span>
+          <span>{discordIcon ? "App icon beside your name" : "No icon"}</span>
+        </button>
+      </div>
+    {/if}
     {#if discord && !discordOk}
       <p class="muted">Discord is closed, so nothing is showing. It appears once Discord is open.</p>
     {:else if helpDiscord}
@@ -632,6 +648,8 @@
   .tname { font-size: 13px; }
   .tick { position: absolute; top: 8px; right: 8px; color: var(--accent-2); }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  /* a setting that only exists while the one above it is on */
+  .row.sub { margin-top: 10px; }
   /* borderless switch: only the knob and the track colour move */
   .toggle {
     display: flex;
