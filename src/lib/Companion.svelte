@@ -125,7 +125,7 @@
   .corner {
     position: fixed;
     right: 16px;
-    bottom: 12px;
+    bottom: var(--dock-clearance, 12px);
     z-index: 20;
     display: flex;
     flex-direction: column;

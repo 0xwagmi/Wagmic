@@ -17,7 +17,7 @@
   import MiniPlayer from "$lib/MiniPlayer.svelte";
   import { readPads, registerHotkeys, padForAccelerator } from "$lib/pads";
   import {
-    Mic, Headphones, Music, Square, X, Plus, Repeat, Cog, Volume2, Download, Folder, FolderOpen,
+    Mic, Headphones, Square, X, Plus, Repeat, Cog, Volume2, Download, Folder, FolderOpen,
   } from "$lib/icons";
 
   type Sound = {
@@ -47,6 +47,7 @@
     can_manage: boolean;
   };
   type Voice = {
+    key: string;
     id: number;
     label: string;
     progress: number;
@@ -98,6 +99,8 @@
     toggle: () => Promise<void>;
     stop: () => Promise<void>;
     seek: (fraction: number) => Promise<void>;
+    next: () => Promise<void>;
+    prev: () => Promise<void>;
   } | null = null;
 
   let onlineNow: {
@@ -109,6 +112,9 @@
     paused: boolean;
     id: number | null;
     saved: boolean;
+    duration: number;
+    canPrev: boolean;
+    canNext: boolean;
   } | null = null;
   let presenceSent = "";
   let lastfmKey = "";
@@ -148,8 +154,8 @@
   }
   let view: "library" | "online" | "pads" | "timeline" | "settings" = "library";
   let voices: Voice[] = [];
-  let scrub: { id: number; pos: number } | null = null;
-  let gainEdit: Record<number, number> = {};
+  let libRequest = 0;
+  let libArtwork: string | null = null;
   let importOpen = false;
   let pendingFiles: string[] = [];
   let busy = false;
@@ -212,11 +218,9 @@
     return () => clearInterval(t);
   });
 
-  /** The live voice behind the Online track, for progress and controls. */
-  $: onlineVoice = onlineNow?.id != null ? voices.find((v) => v.id === onlineNow?.id) : undefined;
-  $: barTrack = onlineNow
-    ? { title: onlineNow.title, artist: onlineNow.artist, artwork: onlineNow.artwork }
-    : null;
+  $: musicId = onlineNow?.id ?? libVoice;
+  $: musicVoice = voices.find(v => v.id === musicId);
+  $: effects = voices.filter(v => !v.key?.startsWith("timeline:") && v.id !== libVoice && v.id !== onlineNow?.id);
 
   async function pushPresence(on: boolean, now: typeof onlineNow, voiceCount: number) {
     let details: string | null = null;
@@ -490,6 +494,7 @@
   /** Play a local sound as a track: the queue is its own folder, never the whole
       library, and never anything the user did not point at. */
   async function playAsTrack(s: Sound) {
+    void onlineApi?.stop();
     const folder = folderOf(folders, s.path);
     // one folder only, and only if this sound is really in it
     libQueue = folder?.sounds.length ? folder.sounds : [s];
@@ -499,17 +504,21 @@
 
   async function playLibAt(i: number) {
     if (i < 0 || i >= libQueue.length) return;
+    const request = ++libRequest;
+    const previous = libVoice;
+    libVoice = null;
+    libSeen = false;
     libIndex = i;
     libPaused = false;
     const s = libQueue[i];
-    if (libVoice !== null) {
-      try {
-        await invoke("stop_voice", { id: libVoice });
-      } catch {
-        /* already gone */
-      }
-      libVoice = null;
+    libArtwork = null;
+    if (s.has_cover) {
+      void invoke<string | null>("artwork", { path: s.path }).then(art => {
+        if (request === libRequest) libArtwork = art;
+      }).catch(() => {});
     }
+    if (previous !== null) await stopVoice(previous);
+    if (request !== libRequest) return;
     try {
       const id = await invoke<number | null>("play_sound", {
         path: s.path,
@@ -518,10 +527,16 @@
         route: "both", // a track you chose to hear, so both sides
         retrigger: "choke",
       });
-      libVoice = typeof id === "number" ? id : null;
-      libSeen = false;
+      if (request !== libRequest) {
+        if (typeof id === "number") void stopVoice(id);
+        return;
+      }
+      if (typeof id === "number") libVoice = id;
+      else stopLib();
     } catch (e) {
-      toast = String(e);
+      if (request !== libRequest) return;
+      stopLib();
+      flash(String(e));
     }
   }
 
@@ -536,6 +551,8 @@
   }
 
   function stopLib() {
+    libRequest++;
+    libArtwork = null;
     libQueue = [];
     libIndex = -1;
     libPaused = false;
@@ -551,10 +568,11 @@
       ? {
           title: libQueue[libIndex].title ?? libQueue[libIndex].name,
           artist: libQueue[libIndex].artist ?? "",
-          artwork: null as string | null,
+          artwork: libArtwork,
+          duration: libQueue[libIndex].duration_secs ?? 0,
         }
       : null;
-  $: libProgress = libVoice !== null ? (voices.find((v) => v.id === libVoice)?.progress ?? 0) : 0;
+
 
   /** Play only to your own output, so the call never hears it. */
   async function preview(s: Sound) {
@@ -580,11 +598,14 @@
   async function stopAll() {
     // Reset the transport immediately and queue a stop after any pending play.
     timeline?.stop();
+    stopLib();
+    void onlineApi?.stop();
     await invoke("stop_all");
+    void pollVoices();
   }
 
   async function stopVoice(id: number) {
-    await invoke("stop_voice", { id });
+    await invoke("stop_voice", { id }).catch(() => {});
   }
 
   async function seekVoice(id: number, position: number) {
@@ -748,11 +769,18 @@
     }
   }
 
-  async function pollVoices() {
+  // Refresh on track changes too, so a stopped track never lingers as a pad.
+  let pollRequest = 0;
+  $: if (inTauri) void pollVoices(musicId);
+
+  async function pollVoices(expectedMusic = musicId) {
+    const request = ++pollRequest;
     try {
-      voices = await invoke<Voice[]>("active_voices");
+      const active = await invoke<Voice[]>("active_voices");
+      if (request !== pollRequest || expectedMusic !== musicId) return;
+      voices = active;
     } catch {
-      /* engine busy */
+      return;
     }
     // a local track ends when its voice disappears — but only after it appeared
     if (libVoice !== null) {
@@ -896,7 +924,7 @@
 
 <svelte:window onkeydown={findSound} />
 
-<main>
+<main class:music={!!(libTrack || onlineNow)} class:effects={!!effects.length}>
   <header class="topbar">
     <div class="brand">
       <img class="logo" src="/icon.png" alt="Wagmify" />
@@ -1014,7 +1042,7 @@
         width="116px"
       />
       <button class="ghost" onclick={tone}>Test tone</button>
-      <button class="stop" onclick={stopAll} disabled={!voices.length && !(view === "timeline" && timelinePlaying)}><Square size={12} fill="currentColor" /> Stop all</button>
+      <button class="stop" onclick={stopAll} disabled={!voices.length && !libTrack && !onlineNow && !(view === "timeline" && timelinePlaying)}><Square size={12} fill="currentColor" /> Stop all</button>
     </div>
   </header>
 
@@ -1024,6 +1052,7 @@
     <Online
       onSettings={() => (view = "settings")}
       onChanged={() => void refreshLibrary()}
+      onStart={stopLib}
       onNowPlaying={(n) => (onlineNow = n)}
       onApi={(api) => (onlineApi = api)}
     />
@@ -1240,66 +1269,27 @@
     />
   {/if}
 
-  {#if view !== "online" && (barTrack || libTrack)}
-    <MiniPlayer
-      track={barTrack ?? libTrack}
-      count={voices.length}
-      label={voices[0]?.label ?? ""}
-      progress={barTrack ? (onlineVoice?.progress ?? 0) : libProgress}
-      paused={barTrack ? !!onlineNow?.paused : libPaused}
-      saved={!!onlineNow?.saved}
-      onToggle={() => (barTrack ? void onlineApi?.toggle() : void toggleLibPause())}
-      onStop={() => (barTrack ? void onlineApi?.stop() : stopLib())}
-      onSeek={(f) => {
-        if (barTrack) void onlineApi?.seek(f);
-        else if (libVoice !== null) void invoke("seek_voice", { id: libVoice, position: f }).catch(() => {});
-      }}
-      onOpen={() => (view = "online")}
-      onPrev={barTrack ? null : () => void playLibAt(libIndex - 1)}
-      onNext={barTrack ? null : () => void playLibAt(libIndex + 1)}
-    />
-  {/if}
+  <MiniPlayer
+    track={onlineNow ?? libTrack}
+    source={onlineNow ? "Online" : "Library"}
+    voice={musicVoice}
+    {effects} {stopVoice} {seekVoice} {setVoiceGain}
+    paused={onlineNow?.paused ?? libPaused}
+    onToggle={() => onlineNow ? void onlineApi?.toggle() : void toggleLibPause()}
+    onStop={() => onlineNow ? void onlineApi?.stop() : stopLib()}
+    onSeek={(f) => {
+      if (onlineNow) void onlineApi?.seek(f);
+      else if (libVoice !== null) void seekVoice(libVoice, f);
+    }}
+    onOpen={() => (view = onlineNow ? "online" : "library")}
+    onPrev={onlineNow
+      ? onlineNow.canPrev ? () => void onlineApi?.prev() : null
+      : libIndex > 0 ? () => void playLibAt(libIndex - 1) : null}
+    onNext={onlineNow
+      ? onlineNow.canNext ? () => void onlineApi?.next() : null
+      : libIndex + 1 < libQueue.length ? () => void playLibAt(libIndex + 1) : null}
+  />
 
-  <footer class="nowbar">
-    <span class="muted">Playing {voices.length}</span>
-    {#each voices as v (v.id)}
-      <span class="now" class:mon={v.route === "monitor"}>
-        {#if v.route === "monitor"}<Headphones size={12} />{:else if v.looped}<Repeat size={12} />{:else}<Music size={11} />{/if}
-        <span class="lbl">{v.label}</span>
-        <input
-          class="seek"
-          type="range"
-          min="0"
-          max="1"
-          step="0.001"
-          title="Seek"
-          value={scrub?.id === v.id ? scrub.pos : v.progress}
-          onpointerdown={() => (scrub = { id: v.id, pos: v.progress })}
-          oninput={(e) => {
-            const p = Number(e.currentTarget.value);
-            scrub = { id: v.id, pos: p };
-            seekVoice(v.id, p);
-          }}
-          onpointerup={() => (scrub = null)}
-          onchange={() => (scrub = null)}
-        />
-        <input
-          class="gain"
-          type="range"
-          min="0"
-          max="1"
-          step="0.01"
-          title="Volume (this sound)"
-          value={gainEdit[v.id] ?? v.gain}
-          oninput={(e) => {
-            const g = Number(e.currentTarget.value);
-            gainEdit[v.id] = g;
-            setVoiceGain(v.id, g);
-          }}
-        />
-        <button class="x" onclick={() => stopVoice(v.id)}><X size={12} /></button>
-      </span>
-    {/each}
     {#if toast && !companion}
       <span class="toast">
         {toast}
@@ -1316,7 +1306,6 @@
         {/if}
       </span>
     {/if}
-  </footer>
 </main>
 
 <style>
@@ -1379,6 +1368,9 @@
     color: var(--text);
   }
   main { display: flex; flex-direction: column; height: 100vh; }
+  main.effects { --dock-clearance: 58px; }
+  main.music { --dock-clearance: 92px; }
+  @media (max-width: 560px) { main.music { --dock-clearance: 136px; } }
 
   .topbar {
     display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
@@ -1603,21 +1595,18 @@
   .empty-state .art :global(svg) { width: 100%; height: 100%; display: block; }
   .empty-state p { margin: 0; font-size: 13px; letter-spacing: 0.01em; }
 
-  /* the floating mini player sits above this bar, so keep the seam quiet */
-  .nowbar {
-    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-    padding: 8px 16px; background: var(--panel); border-top: 1px solid var(--border); min-height: 42px;
-  }
-  .now {
-    display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
-    background: var(--panel-3); border-radius: 999px; padding: 3px 6px 3px 10px;
-  }
-  .now.mon { background: var(--accent-dim); }
-  .now .lbl { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .now .seek { width: 72px; flex: none; }
-  .now input.gain { width: 54px; flex: none; opacity: .85; }
   .toast {
-    margin-left: auto;
+    position: fixed;
+    z-index: 60;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 100px;
+    max-width: 85vw;
+    background: #101014f5;
+    border: 1px solid #ffffff20;
+    border-radius: 14px;
+    padding: 10px 14px;
+    box-shadow: 0 8px 30px #0007;
     color: var(--ok);
     font-size: 12px;
     display: inline-flex;

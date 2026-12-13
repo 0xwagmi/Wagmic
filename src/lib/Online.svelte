@@ -15,10 +15,6 @@
     ListPlus,
     Search,
     Play,
-    Pause,
-    Square,
-    SkipBack,
-    SkipForward,
     X,
     TriangleAlert,
     Heart,
@@ -62,10 +58,13 @@
   /** The player's controls, handed up so the app-wide bar stops the track the same
       way this view does (calling `stop_voice` directly looked like a track ending,
       and the watcher advanced the queue). */
+  export let onStart: () => void = () => {};
   export let onApi: (api: {
     toggle: () => Promise<void>;
     stop: () => Promise<void>;
     seek: (fraction: number) => Promise<void>;
+    next: () => Promise<void>;
+    prev: () => Promise<void>;
   }) => void = () => {};
 
   /** Reports what is on the voice, for the Discord presence. */
@@ -80,6 +79,9 @@
       /** engine voice, so the app-wide bar can pause or stop it */
       id: number | null;
       saved: boolean;
+      duration: number;
+      canPrev: boolean;
+      canNext: boolean;
     } | null,
   ) => void = () => {};
 
@@ -151,7 +153,6 @@
   let startedAt: number | null = null;
   /** and when it will end, so Discord can show the same bar Spotify does */
   let endsAt: number | null = null;
-  let progress = 0; // 0..1 of the current track
   /** how much of the current track is on disk, so Save can show it filling */
   let cachedBytes = 0;
   let totalBytes = 0;
@@ -178,7 +179,7 @@
           ? `Station · ${collection.tag}`
           : `Results for “${query.trim()}”`;
 
-$: elapsed = Math.round(progress * (current?.duration ?? 0));
+
   $: compact = collection.kind === "saved" || collection.kind === "playlist";
 $: tableRows = compact ? rows : rows.slice(7);
 $: tableBase = compact ? 0 : 7;
@@ -488,6 +489,7 @@ async function stopVoice() {
     bandwidth — and a resolve that finishes after a newer request is discarded
     instead of starting a second stream. */
 async function startTrack(t: Track) {
+  onStart();
   if (starting) {
     requested = t;
     return;
@@ -495,7 +497,6 @@ async function startTrack(t: Track) {
   const mine = ++seq;
   starting = true;
   paused = false;
-  progress = 0;
   currentCached = false;
   cachedBytes = 0;
   totalBytes = 0;
@@ -543,12 +544,13 @@ async function startTrack(t: Track) {
     if (mine === seq) {
       error = failure(e);
       voiceId = null;
+      if (!requested) qIndex = -1;
     }
   } finally {
     starting = false;
     const queued = requested;
     requested = null;
-    if (queued && mine === seq) await startTrack(queued);
+    if (queued) await startTrack(queued);
   }
 }
 
@@ -587,6 +589,9 @@ $: onNowPlaying(
         paused,
         id: voiceId,
         saved: savedKeys.has(keyOf(current)),
+        duration: current.duration ?? 0,
+        canPrev: qIndex > 0,
+        canNext: qIndex + 1 < queue.length || repeat,
       }
     : null,
 );
@@ -605,7 +610,6 @@ async function togglePause() {
   /** Jump to a fraction of the track, whatever the caller knows about events. */
   async function seekTo(f: number) {
     if (voiceId === null || !current) return;
-    progress = f;
     const now = Math.floor(Date.now() / 1000);
     if (current.duration > 0) {
       startedAt = now;
@@ -618,32 +622,13 @@ async function togglePause() {
     }
   }
 
-/** Click anywhere on the progress line to jump there. */
-async function seekAt(ev: MouseEvent) {
-  if (voiceId === null || !current) return;
-  const el = ev.currentTarget as HTMLElement;
-  const rect = el.getBoundingClientRect();
-  const f = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
-  progress = f;
-  const now = Math.floor(Date.now() / 1000);
-  if (current.duration > 0) {
-    startedAt = now;
-    endsAt = now + Math.round(current.duration * (1 - f));
-  }
-  try {
-    await invoke("seek_voice", { id: voiceId, position: f });
-  } catch {
-    /* engine busy; the poll will resync */
-  }
-}
-
 async function stop() {
   paused = false;
   seq += 1; // any resolve still in flight is stale now
   requested = null;
-  await stopVoice();
   queue = [];
   qIndex = -1;
+  await stopVoice();
 }
 
 /** Download a row into the library, so it is instant and offline from now on. */
@@ -814,14 +799,13 @@ function watch() {
   poll = setInterval(async () => {
     if (voiceId === null || starting) return;
     try {
-      const voices = await invoke<{ id: number; progress: number }[]>("active_voices");
-      const mine = voices.find((v) => v.id === voiceId);
-      if (!mine) {
+      const active = voiceId;
+      const voices = await invoke<{ id: number }[]>("active_voices");
+      if (voiceId !== active || starting) return;
+      if (!voices.some(v => v.id === active)) {
         voiceId = null;
-        progress = 0;
         await next();
-      } else if (!paused) {
-        progress = mine.progress ?? 0;
+        return;
       }
       if (current) {
         try {
@@ -845,7 +829,7 @@ function watch() {
 
 onMount(() => {
   readPrefs();
-  onApi({ toggle: togglePause, stop, seek: seekTo });
+  onApi({ toggle: togglePause, stop, seek: seekTo, next, prev });
   // credentials come from the backend's private store
   invoke<string | null>("secret_get", { name: "lastfm.key" })
     .then((k) => {
@@ -1244,66 +1228,6 @@ onDestroy(() => {
   {/if}
 
   {#if current}
-    <div class="now" class:live={!!voiceId && !starting} class:paused>
-      <div class="now-track">
-        <div class="now-art">
-          {#if current.artwork}
-            <img src={current.artwork} alt="" onerror={hideBroken} />
-          {:else}
-            <Music size={16} />
-          {/if}
-          {#if current.artwork}
-            <span class="now-glow" style="background-image:url({current.artwork})"></span>
-          {/if}
-        </div>
-        <div class="now-meta">
-          <div class="now-title" title={current.title}>{current.title}</div>
-          <div class="now-artist" title={current.artist}>{current.artist}</div>
-        </div>
-      </div>
-
-      <div class="now-center">
-        <div class="now-controls">
-          <button class="icon" onclick={() => void prev()} disabled={qIndex <= 0} title="Previous">
-            <SkipBack size={14} />
-          </button>
-          <button
-            class="play-btn"
-            onclick={() => void togglePause()}
-            title={paused ? "Resume" : "Pause"}
-            aria-label={paused ? "Resume" : "Pause"}
-          >
-            {#if starting}
-              <span class="spin-ring"></span>
-            {:else if paused}
-              <Play size={15} />
-            {:else}
-              <Pause size={15} />
-            {/if}
-          </button>
-          <button class="icon" onclick={() => void next()} title="Next">
-            <SkipForward size={14} />
-          </button>
-          {#if starting}<span class="state">buffering…</span>{/if}
-        </div>
-        <div class="track-line">
-          <span class="time">{fmt(elapsed)}</span>
-          <span
-            class="seek"
-            role="slider"
-            tabindex="-1"
-            aria-valuenow={Math.round(progress * 100)}
-            aria-label="Seek"
-            onclick={seekAt}
-            onkeydown={(e) => e.key === "Enter" && seekAt(e as unknown as MouseEvent)}
-          >
-            <span class="seek-fill" style="width:{Math.max(0, Math.min(100, progress * 100))}%"></span>
-            <span class="seek-knob" style="left:{Math.max(0, Math.min(100, progress * 100))}%"></span>
-          </span>
-          <span class="time">{fmt(current.duration)}</span>
-        </div>
-      </div>
-
       <div class="now-side">
         <button
           class="now-pl"
@@ -1346,11 +1270,7 @@ onDestroy(() => {
         <button class="icon" class:on={repeat} onclick={() => (repeat = !repeat)} title="Repeat">
           <Repeat size={13} />
         </button>
-        <button class="icon" onclick={() => void stop()} title="Stop">
-          <Square size={12} fill="currentColor" stroke-width={0} />
-        </button>
       </div>
-    </div>
   {/if}
 </div>
 
@@ -1500,7 +1420,7 @@ onDestroy(() => {
 
   @media (prefers-reduced-motion: reduce) {
     .empty :global(svg) { animation: none; }
-    .now, .now::before { animation: none; }
+
   }
   .notice strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; }
   .notice p { margin: 3px 0 0; color: var(--text-3); }
@@ -1796,192 +1716,14 @@ onDestroy(() => {
   }
 
   /* ---------------- now playing ---------------- */
-  /* the same glass as the app-wide mini player, so the two read as one surface */
-  .now {
-    position: relative;
+  .now-side {
     grid-column: 1 / -1;
-    grid-row: 2;
     display: flex;
-    align-items: center;
-    gap: 14px;
-    margin-top: 10px;
-    padding: 10px 16px 10px 12px;
-    border-radius: 16px;
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.075), rgb(255 255 255 / 0.028));
-    border: 1px solid rgb(255 255 255 / 0.09);
-    -webkit-backdrop-filter: blur(24px) saturate(175%);
-    backdrop-filter: blur(24px) saturate(175%);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.14),
-      inset 0 -1px 0 rgb(0 0 0 / 0.18),
-      0 12px 34px rgb(0 0 0 / 0.34);
-    overflow: hidden;
-    animation: bar-in 240ms cubic-bezier(0.2, 0.7, 0.3, 1);
-  }
-  .now::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: linear-gradient(
-      100deg,
-      transparent 18%,
-      rgb(255 255 255 / 0.05) 40%,
-      transparent 56%
-    );
-    background-size: 220% 100%;
-    animation: now-sheen 11s ease-in-out infinite;
-  }
-  @keyframes now-sheen {
-    0%, 100% { background-position: 130% 0; }
-    50% { background-position: -30% 0; }
-  }
-  @keyframes bar-in {
-    from { opacity: 0; transform: translateY(10px); }
-    to { opacity: 1; transform: none; }
-  }
-
-  .now-track {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    min-width: 0;
-    flex: 0 1 300px;
-  }
-  .now-art {
-    position: relative;
-    width: 46px;
-    height: 46px;
-    flex: 0 0 auto;
-    border-radius: 8px;
-    overflow: hidden;
-    background: var(--panel-3);
-    display: grid;
-    place-items: center;
-    color: var(--text-3);
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
-  }
-  .now-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  /* the cover's own colours, blurred, as a hint of light behind the tile */
-  .now-glow {
-    position: absolute;
-    inset: 0;
-    background-size: cover;
-    filter: blur(10px) saturate(1.4);
-    opacity: 0;
-    transition: opacity 500ms ease;
-    transform: scale(1.25);
-  }
-  .now.live .now-glow { opacity: 0.55; }
-
-  .now-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .now-title {
-    font-size: 12.5px;
-    font-weight: 550;
-    color: var(--text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .now-artist {
-    font-size: 11px;
-    color: var(--text-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .now-center {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
+    justify-content: center;
     align-items: center;
     gap: 6px;
+    padding-top: 6px;
   }
-  .now-controls { display: flex; align-items: center; gap: 6px; }
-
-  .play-btn {
-    width: 34px;
-    height: 34px;
-    border: 0;
-    border-radius: 50%;
-    background: var(--text);
-    color: var(--panel-1, #14141a);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    transition: transform 120ms ease, background 120ms ease;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
-  }
-  .play-btn:hover { transform: scale(1.06); }
-  .play-btn:active { transform: scale(0.96); }
-
-  .spin-ring {
-    width: 13px;
-    height: 13px;
-    border-radius: 50%;
-    border: 2px solid rgb(0 0 0 / 0.25);
-    border-top-color: currentColor;
-    animation: spin 700ms linear infinite;
-  }
-
-  .state { font-size: 10.5px; color: var(--text-3); margin-left: 2px; }
-
-  .track-line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: min(420px, 100%);
-  }
-  .time {
-    font-size: 10px;
-    color: var(--text-3);
-    font-variant-numeric: tabular-nums;
-    min-width: 26px;
-    text-align: center;
-  }
-  .seek {
-    position: relative;
-    flex: 1 1 auto;
-    height: 12px; /* thin line, generous hit area */
-    display: flex;
-    align-items: center;
-    cursor: pointer;
-  }
-  .seek::before {
-    content: "";
-    position: absolute;
-    inset: 50% 0 auto;
-    height: 3px;
-    transform: translateY(-50%);
-    border-radius: 999px;
-    background: var(--panel-3);
-  }
-  .seek:hover::before { background: rgb(255 255 255 / 0.16); }
-  .seek-fill {
-    position: relative;
-    height: 3px;
-    border-radius: 999px;
-    background: var(--accent, #8b7bff);
-    box-shadow: 0 0 10px rgb(139 123 255 / 0.5);
-    transition: width 700ms linear;
-  }
-  .seek-knob {
-    position: absolute;
-    top: 50%;
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: #fff;
-    transform: translate(-50%, -50%) scale(0);
-    transition: transform 120ms ease;
-    box-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
-  }
-  .seek:hover .seek-knob { transform: translate(-50%, -50%) scale(1); }
-  .now.paused .seek-fill { background: var(--text-3); }
-
-  .now-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 
   /* playlist button, next to Save: same quiet circle as the transport icons */
   .now-pl {
