@@ -73,7 +73,8 @@
   let micSource = "";
   let micGain = 1.0;
   let retrigger = "layer";
-  let companion = true;
+  // Opt-in: most people use Wagmify for sound, not for a mascot.
+  let companion = false;
   let denoise = false;
   // Online mode's personal layer (Last.fm); empty = key-less mode
   const inTauri = "__TAURI_INTERNALS__" in (window as unknown as object);
@@ -812,7 +813,7 @@
         micGain = p.micGain ?? micGain;
         retrigger = p.retrigger ?? retrigger;
         theme = p.theme ?? theme;
-        companion = p.companion ?? companion;
+        companion = p.companion === true;
         denoise = p.denoise ?? denoise;
         discord = p.discord ?? discord;
         lastfmUser = p.lastfmUser ?? lastfmUser;
@@ -1290,7 +1291,7 @@
       : libIndex + 1 < libQueue.length ? () => void playLibAt(libIndex + 1) : null}
   />
 
-    {#if toast && !companion}
+    {#if toast}
       <span class="toast">
         {toast}
         {#if toastAction}
