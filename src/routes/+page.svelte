@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AudioSetup from "$lib/AudioSetup.svelte";
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -16,7 +17,7 @@
   import MiniPlayer from "$lib/MiniPlayer.svelte";
   import { readPads, registerHotkeys, padForAccelerator } from "$lib/pads";
   import {
-    Mic, Headphones, Music, Square, TriangleAlert, X, Plus, Repeat, Cog, Volume2, Download, Folder, FolderOpen,
+    Mic, Headphones, Music, Square, X, Plus, Repeat, Cog, Volume2, Download, Folder, FolderOpen,
   } from "$lib/icons";
 
   type Sound = {
@@ -637,8 +638,11 @@
   }
 
   async function useSoundboardMic() {
-    target = "Soundboard-Sink";
-    await applyTarget();
+    if (!micSink) return;
+    const next = micSink.name;
+    await invoke("set_output_target", { target: next });
+    target = next;
+    savePrefs();
   }
 
   async function toggleMonitor() {
@@ -689,26 +693,28 @@
     }
   }
 
-  async function createMic() {
+  async function createMic(inline = false) {
     busy = true;
     try {
       mic = await invoke<MicStatus>("create_virtual_mic");
       await refreshDevices();
       flash("Virtual mic ready");
     } catch (e) {
+      if (inline) throw e;
       flash(String(e));
     } finally {
       busy = false;
     }
   }
 
-  async function installMic() {
+  async function installMic(inline = false) {
     busy = true;
     try {
       mic = await invoke<MicStatus>("install_virtual_mic");
       await refreshDevices();
       flash("Virtual mic will persist across restarts");
     } catch (e) {
+      if (inline) throw e;
       flash(String(e));
     } finally {
       busy = false;
@@ -860,7 +866,8 @@
   $: sinkList = computeSinks(nodes, outputs);
   $: sourceList = computeSources(nodes, inputs);
   $: targetSink = sinkList.find((s) => s.name === target);
-  $: targetOk = !!targetSink?.virtual_mic;
+  $: micSink = sinkList.find(s => s.name === mic?.sink);
+  $: targetOk = !!targetSink && (targetSink.virtual_mic || targetSink.name === mic?.sink);
   $: sinkOpts = [
     { value: "", label: "default sink" },
     ...sinkList.map((s) => ({ value: s.name, label: s.label })),
@@ -890,9 +897,12 @@
       <img class="logo" src="/icon.png" alt="Wagmify" />
       <div class="titles">
         <strong>Wagmify</strong>
-        <span class="sub">{mic?.present ? mic.source : "no virtual mic"}</span>
+        <AudioSetup {mic} routed={targetOk} {busy}
+          output={targetSink?.label ?? "System default"}
+          destination={micSink?.label ?? ""}
+          refresh={refreshDevices} connect={useSoundboardMic}
+          create={() => createMic(true)} install={() => installMic(true)} />
       </div>
-      <span class="dot" class:ok={mic?.present}></span>
     </div>
 
     <div class="views" role="group" aria-label="Workspace">
@@ -999,35 +1009,9 @@
         width="116px"
       />
       <button class="ghost" onclick={tone}>Test tone</button>
-      {#if !mic?.present && mic?.can_manage}
-        <button onclick={createMic} disabled={busy}>Create mic</button>
-      {/if}
       <button class="stop" onclick={stopAll} disabled={!voices.length}><Square size={12} fill="currentColor" /> Stop all</button>
     </div>
   </header>
-
-  {#if !mic?.present}
-    <div class="banner">
-      No virtual mic yet.
-      {#if mic?.can_manage}
-        <button class="link" onclick={createMic}>Create “Soundboard Mic”</button>
-        <span class="muted">or</span>
-        <button class="link" onclick={installMic}>keep it across restarts</button>
-      {:else}
-        Install VB-CABLE (Windows) or <code>brew install blackhole-2ch</code> (macOS), then pick it as output.
-      {/if}
-      Then Discord → Voice &amp; Video → Input Device → it, and turn <b>off</b> Noise Suppression / Echo Cancellation / AGC.
-      You can still <b>preview</b> sounds locally with <Headphones size={13} />.
-    </div>
-  {/if}
-
-  {#if mic?.present && !targetOk}
-    <div class="banner warn">
-      <TriangleAlert size={13} /> Sounds are going to <b>{targetSink ? targetSink.label : "default sink"}</b>, which is
-      <b>not your virtual mic</b> — Discord won't hear them.
-      <button class="link" onclick={useSoundboardMic}>Send to Soundboard Mic</button>
-    </div>
-  {/if}
 
   <!-- Online stays mounted and is only hidden: unmounting it lost the queue,
        the playing row and auto-advance while the audio kept playing -->
@@ -1399,7 +1383,6 @@
   .brand .logo { width: 40px; height: 40px; border-radius: 11px; display: block; }
   .brand .titles { display: flex; flex-direction: column; line-height: 1.15; }
   .brand strong { font-size: 14px; letter-spacing: 0.01em; }
-  .brand .sub { color: var(--muted); font-size: 11px; }
   .views, .density {
     display: flex; gap: 2px; align-items: center;
     border: 1px solid var(--line); border-radius: 10px;
@@ -1418,8 +1401,6 @@
     color: var(--text);
   }
   .density button.ghost { width: 30px; padding: 0; }
-  .brand .sub { max-width: 145px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-  .topbar .dot { width: 6px; height: 6px; }
   @media (max-width: 1480px) {
     .topbar { row-gap: 8px; }
     .topbar .controls {
@@ -1431,8 +1412,6 @@
     outline: 2px solid var(--accent-2); outline-offset: 1px;
   }
   .views button { padding: 5px 10px; font-size: 12px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
-  .dot.ok { background: var(--ok); }
   .controls { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .seg { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .search {
@@ -1488,13 +1467,6 @@
   button.link { background: none; border-color: transparent; color: var(--accent-2); padding: 0; }
   button.sm { padding: 3px 9px; font-size: 11.5px; border-radius: 7px; display: inline-flex; align-items: center; gap: 5px; }
   button.x { background: none; color: var(--muted); padding: 0 4px; }
-
-  .banner {
-    background: #2a2417; color: #f5d98b; font-size: 12.5px;
-    padding: 8px 16px; border-bottom: 1px solid #3a3320;
-  }
-  .banner.warn { background: #3a1d1d; color: #f2a6a6; border-bottom-color: #5a2a2a; }
-  .banner code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
 
   .layout { flex: 1; display: flex; min-height: 0; }
   .sidebar {
