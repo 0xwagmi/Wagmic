@@ -122,7 +122,29 @@
   ];
   let loop = false;
   let masterGain = 0.85;
+  import { Search } from "$lib/icons";
+  import LayoutGrid from "lucide-svelte/icons/layout-grid";
+  import List from "lucide-svelte/icons/list";
+
   let search = "";
+  let searchInput: HTMLInputElement;
+  let libraryPane: HTMLElement;
+  let compactLibrary = false;
+
+  function openFolder(folder: Folder | null) {
+    selected = folder;
+    search = "";
+    libraryPane.scrollTop = 0;
+  }
+
+  function findSound(e: KeyboardEvent) {
+    if (view !== "library" || importOpen || e.defaultPrevented || e.isComposing) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+    }
+  }
   let view: "library" | "online" | "pads" | "timeline" | "settings" = "library";
   let voices: Voice[] = [];
   let scrub: { id: number; pos: number } | null = null;
@@ -232,7 +254,7 @@
     localStorage.setItem(
       LS_PREFS,
       JSON.stringify({
-          target, monitorOn, monitorTarget, loop, masterGain,
+          target, monitorOn, monitorTarget, loop, masterGain, compactLibrary,
           micMix, micSource, micGain, retrigger, theme, companion, denoise,
           lastfmUser, lastfmTag, discord,
         }),
@@ -369,7 +391,10 @@
   /** Select `path` after a rescan (the folder objects are rebuilt each scan). */
   function selectFolderPath(path: string) {
     const hit = findFolder(folders, path);
-    if (hit) selected = hit;
+    if (hit) {
+      selected = hit;
+      search = "";
+    }
   }
 
   /** A finished import: show it right away by opening its folder. */
@@ -741,6 +766,7 @@
         monitorOn = p.monitorOn ?? monitorOn;
         monitorTarget = p.monitorTarget ?? monitorTarget;
         loop = p.loop ?? loop;
+        compactLibrary = p.compactLibrary === true;
         masterGain = p.masterGain ?? masterGain;
         micMix = p.micMix ?? micMix;
         micSource = p.micSource ?? micSource;
@@ -856,6 +882,8 @@
     : [];
 </script>
 
+<svelte:window onkeydown={findSound} />
+
 <main>
   <header class="topbar">
     <div class="brand">
@@ -867,7 +895,7 @@
       <span class="dot" class:ok={mic?.present}></span>
     </div>
 
-    <div class="views">
+    <div class="views" role="group" aria-label="Workspace">
       <button class="ghost" class:on={view === "library"} onclick={() => (view = "library")}
         >Library</button
       >
@@ -901,7 +929,7 @@
         />
       </label>
 
-      <button class="ghost" class:on={monitorOn} onclick={toggleMonitor} title="Hear the mix yourself">
+      <button class="ghost" class:on={monitorOn} aria-pressed={monitorOn} onclick={toggleMonitor} title="Hear the mix yourself">
         <Headphones size={14} /> Monitor
       </button>
       {#if monitorOn}
@@ -917,7 +945,7 @@
         />
       {/if}
 
-      <button class="ghost" class:on={micMix} onclick={toggleMic} title="Mix your microphone into the virtual mic (talk + play sounds at once)">
+      <button class="ghost" class:on={micMix} aria-pressed={micMix} onclick={toggleMic} title="Mix your microphone into the virtual mic (talk + play sounds at once)">
         <Mic size={14} /> Mic
       </button>
       {#if micMix}
@@ -957,7 +985,7 @@
         />
       </label>
 
-      <button class="ghost" class:on={loop} onclick={() => { loop = !loop; savePrefs(); }} title="Loop played sounds" aria-label="Loop">
+      <button class="ghost" class:on={loop} aria-pressed={loop} onclick={() => { loop = !loop; savePrefs(); }} title="Loop played sounds" aria-label="Loop">
         <Repeat size={15} />
       </button>
       <Select
@@ -1016,7 +1044,7 @@
   <div class="layout">
     <aside class="sidebar">
       <div class="side-head">
-        <span>Playlists</span>
+        <span>Folders</span>
         <button class="primary sm" onclick={() => (importOpen = true)} title="Add sounds from a file or link">
           <Download size={13} /> Import
         </button>
@@ -1025,47 +1053,81 @@
         </button>
       </div>
       {#if !navItems.length}
-        <p class="muted pad">No folders yet. Add the folder that holds your sounds.</p>
+        <p class="muted pad">No folders added</p>
       {/if}
       {#each navItems as item}
-        <div
-          class="nav"
-          class:active={selected?.path === item.f.path}
-          style="padding-left: {10 + item.depth * 14}px"
-          onclick={() => (selected = item.f)}
-          onkeydown={(e) => e.key === "Enter" && (selected = item.f)}
-          role="button"
-          tabindex="0"
-        >
-          <span class="nav-name">
-            {#if selected?.path === item.f.path}
-              <FolderOpen size={13} />
-            {:else}
-              <Folder size={13} />
-            {/if}
-            <span class="nav-text">{item.f.name}</span>
-          </span>
-          <span class="count">{item.f.total_sounds}</span>
+        <div class="nav" class:active={!search.trim() && selected?.path === item.f.path}>
+          <button
+            class="folder-link"
+            style="padding-left: {10 + item.depth * 14}px"
+            title={item.f.path}
+            aria-current={!search.trim() && selected?.path === item.f.path ? "true" : undefined}
+            onclick={() => openFolder(item.f)}
+          >
+            <span class="nav-name">
+              {#if selected?.path === item.f.path}
+                <FolderOpen size={13} />
+              {:else}
+                <Folder size={13} />
+              {/if}
+              <span class="nav-text">{item.f.name}</span>
+            </span>
+            <span class="count">{item.f.total_sounds}</span>
+          </button>
           {#if item.depth === 0}
             <button
               class="x"
-              title="Remove"
-              onclick={(e) => {
-                e.stopPropagation();
-                removeRoot(item.f.path);
-              }}><X size={13} /></button>
+              title="Remove folder from library"
+              aria-label={"Remove " + item.f.name + " from library"}
+              onclick={() => removeRoot(item.f.path)}><X size={13} /></button>
           {/if}
         </div>
       {/each}
     </aside>
 
-    <section class="content">
+    <section class="content" bind:this={libraryPane} class:compact={compactLibrary}>
       <div class="content-head">
-        <input class="search toolbar-search" placeholder="Search all sounds…" bind:value={search} />
+        <div class="heading">
+          <h2>{search.trim() ? "Search results" : selected?.name ?? "Library"}</h2>
+          {#if selected || search.trim()}
+            {@const count = search.trim() ? searchHits.length : selected?.sounds.length ?? 0}
+            <span aria-live="polite">{count} sound{count === 1 ? "" : "s"}</span>
+          {/if}
+        </div>
+        <div class="finder">
+          <Search size={15} />
+          <input class="search" aria-label="Search all sounds" placeholder="Search all sounds"
+            aria-keyshortcuts="Control+f Meta+f" bind:this={searchInput} bind:value={search}
+            oninput={() => libraryPane.scrollTop = 0}
+            onkeydown={(e) => {
+              if (e.key === "Escape" && !e.isComposing) openFolder(selected);
+            }} />
+          {#if search}
+            <button class="x" aria-label="Clear search" onclick={() => { openFolder(selected); searchInput.focus(); }}>
+              <X size={15} />
+            </button>
+          {:else}
+            <kbd>{typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘F" : "Ctrl F"}</kbd>
+          {/if}
+        </div>
+        <div class="density" role="group" aria-label="Library layout">
+          {#each [false, true] as list}
+            <button class="ghost" class:on={compactLibrary === list} aria-pressed={compactLibrary === list}
+              title={list ? "Compact list" : "Grid"} aria-label={list ? "Compact list" : "Grid"}
+              onclick={() => { compactLibrary = list; savePrefs(); }}>
+              {#if list}<List size={16} />{:else}<LayoutGrid size={16} />{/if}
+            </button>
+          {/each}
+        </div>
       </div>
 
       {#if search.trim()}
-        <h3>{searchHits.length} result{searchHits.length === 1 ? "" : "s"}</h3>
+        {#if !searchHits.length}
+          <div class="empty-state">
+            <strong>No matching sounds</strong>
+            <button class="link" onclick={() => { openFolder(selected); searchInput.focus(); }}>Clear search</button>
+          </div>
+        {/if}
         <div class="grid">
           {#each searchHits as s (s.id)}
             <SoundCard {s} {play} {preview} {fmtDur} player={playAsTrack} />
@@ -1076,18 +1138,19 @@
           <h3>Folders</h3>
           <div class="chips">
             {#each selected.children as c (c.path)}
-              <button class="chip" onclick={() => (selected = c)}>
+              <button class="chip" onclick={() => openFolder(c)}>
                 <Folder size={12} /> {c.name} <span class="count">{c.total_sounds}</span>
               </button>
             {/each}
           </div>
         {/if}
 
-        <h3>{selected.name} · {selected.sounds.length} sounds</h3>
+        {#if selected.children.length && selected.sounds.length}<h3>Sounds</h3>{/if}
         {#if !selected.sounds.length}
           <div class="empty-state">
             <div class="art">{@html catSvg}</div>
-            <p>No audio found!</p>
+            <p>No audio files in this folder.</p>
+            <button class="ghost" onclick={() => (importOpen = true)}>Import sounds</button>
           </div>
         {/if}
         <div class="grid">
@@ -1096,7 +1159,15 @@
           {/each}
         </div>
       {:else}
-        <p class="muted pad">Add a folder to get started.</p>
+        <div class="empty-state">
+          <div class="art">{@html catSvg}</div>
+          <strong>Add your first sounds</strong>
+          <p>Choose a folder of audio files or import a sound from a link.</p>
+          <div class="chips">
+            <button class="primary" onclick={addFolder}><Folder size={15} /> Add folder</button>
+            <button class="ghost" onclick={() => (importOpen = true)}><Download size={15} /> Import</button>
+          </div>
+        </div>
       {/if}
     </section>
   </div>
@@ -1329,7 +1400,32 @@
   .brand .titles { display: flex; flex-direction: column; line-height: 1.15; }
   .brand strong { font-size: 14px; letter-spacing: 0.01em; }
   .brand .sub { color: var(--muted); font-size: 11px; }
-  .views { display: flex; gap: 6px; margin-left: 8px; }
+  .views, .density {
+    display: flex; gap: 2px; align-items: center;
+    border: 1px solid var(--line); border-radius: 10px;
+    background: var(--bg); padding: 3px;
+  }
+  .views button.ghost, .density button.ghost {
+    border-radius: 7px; display: inline-flex; align-items: center;
+    justify-content: center; height: 28px; border: 0;
+  }
+  .views button.ghost.on, .density button.ghost.on {
+    background: var(--panel-3); color: var(--text);
+  }
+  .views button.ghost:hover, .density button.ghost:hover { background: var(--panel-2); }
+  .density button.ghost { width: 30px; padding: 0; }
+  .brand .sub { max-width: 145px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .topbar .dot { width: 6px; height: 6px; }
+  @media (max-width: 1480px) {
+    .topbar { row-gap: 8px; }
+    .topbar .controls {
+      flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 8px;
+    }
+    .controls .stop { margin-left: auto; }
+  }
+  main :global(button:focus-visible), main :global(input[type="range"]:focus-visible) {
+    outline: 2px solid var(--accent-2); outline-offset: 1px;
+  }
   .views button { padding: 5px 10px; font-size: 12px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
   .dot.ok { background: var(--ok); }
@@ -1379,9 +1475,10 @@
     color: var(--accent-2);
   }
   button.primary {
-    background: linear-gradient(180deg, var(--accent-2), var(--accent));
+    background: var(--accent-2);
     border-color: transparent;
-    color: #fff;
+    color: var(--bg);
+    font-weight: 600;
   }
   button.stop { background: var(--danger); }
   button.link { background: none; border-color: transparent; color: var(--accent-2); padding: 0; }
@@ -1397,8 +1494,9 @@
 
   .layout { flex: 1; display: flex; min-height: 0; }
   .sidebar {
-    width: 220px; flex: none; overflow-y: auto;
-    padding: 10px 0;
+    width: 222px; flex: none; overflow-y: auto;
+    padding: 16px 0; background: var(--panel);
+    border-right: 1px solid var(--line);
   }
   .side-head {
     display: flex; justify-content: space-between; align-items: center;
@@ -1408,9 +1506,7 @@
   .nav {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin: 1px 8px;
-    padding: 7px 10px;
+    margin: 2px 8px;
     border-radius: 9px;
     font-size: 12.5px;
     color: var(--text-2);
@@ -1418,7 +1514,15 @@
     transition: background 120ms ease, color 120ms ease;
   }
   .nav:hover { background: var(--panel-2); color: var(--text); }
-  .nav.active { background: var(--panel-3); color: var(--text); }
+  .nav.active { background: var(--accent-dim); color: var(--text); }
+  button.folder-link {
+    flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center;
+    background: none; color: inherit; font: inherit; padding: 9px 6px;
+    border: none; text-align: left;
+  }
+  .nav .x { opacity: 0; height: 30px; }
+  .nav:hover .x, .nav:focus-within .x { opacity: 1; }
+  .nav .x:hover { color: var(--danger); }
   .nav-name {
     flex: 1;
     display: flex;
@@ -1445,8 +1549,34 @@
     min-width: 0;
     scrollbar-gutter: stable;
   }
-  .content-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-  .toolbar-search { width: 260px; }
+  .content-head {
+    position: sticky; top: -16px; z-index: 2; background: var(--bg);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 14px 0; margin: -16px 0 12px; border-bottom: 1px solid var(--line);
+  }
+  .heading { flex: 1 1 110px; min-width: 0; }
+  .heading h2 {
+    margin: 0; font-size: 20px; line-height: 1.3; letter-spacing: -.025em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .heading span { font-size: 12px; color: var(--muted); }
+  .finder {
+    display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 36px;
+    width: clamp(200px, 24vw, 330px); background: var(--panel);
+    border-radius: 9px; border: 1px solid var(--border); color: var(--muted);
+  }
+  .finder:focus-within { border-color: var(--accent-2); }
+  .finder .search {
+    flex: 1; min-width: 0; background: transparent; border: none;
+    padding: 0; outline: none; font-size: 13px;
+  }
+  .search::placeholder { color: var(--muted); }
+  kbd { font: 11px system-ui; border: 1px solid var(--border); padding: 1px 4px; border-radius: 4px; }
+  .compact .grid { grid-template-columns: 1fr; gap: 1px; }
+  .empty-state { text-align: center; }
+  .empty-state strong { color: var(--text); font-size: 18px; }
+  .empty-state button { display: inline-flex; align-items: center; gap: 7px; }
+  .empty-state .chips { margin-top: 6px; justify-content: center; }
   h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 8px; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1470,7 +1600,7 @@
     display: grid; gap: 4px;
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   }
-  .pad { padding: 4px 0; }
+  .pad { padding: 4px 14px; font-size: 12px; }
   .empty-state {
     display: flex;
     flex-direction: column;

@@ -85,7 +85,22 @@
     min-height: 64px;
     transition: background-color 0.12s ease;
   }
-  .card:hover {
+  :global(.compact) .card {
+    min-height: 42px;
+    padding: 5px 10px;
+    border-radius: 7px;
+  }
+  :global(.compact) .thumb { width: 32px; height: 32px; border-radius: 6px; }
+  :global(.compact) .info {
+    flex: 1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-right: 66px;
+  }
+  :global(.compact) .meta { max-width: 42%; font-variant-numeric: tabular-nums; }
+  .card:focus-within, .card:hover {
     background: var(--panel-2);
   }
   .card:focus-visible {
@@ -115,8 +130,10 @@
     flex-direction: column;
     gap: 3px;
     min-width: 0;
-    padding-right: 28px;
+    padding-right: 0;
   }
+  .card:hover .info, .card:focus-within .info { margin-right: 56px; }
+  :global(.compact) .card:is(:hover, :focus-within) .info { margin-right: 0; }
   .name {
     font-size: 13px;
     line-height: 1.25;
