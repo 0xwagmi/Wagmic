@@ -1360,13 +1360,13 @@
   :global(svg.lucide) { vertical-align: -0.15em; }
   :global(:root[data-theme="dark"]) {
     --bg: #000000;
-    --panel: #16181c;
-    --panel-2: #1c1f23;
-    --panel-3: #22262b;
-    --border: #2f3336;
+    --panel: #08070c;
+    --panel-2: #100e18;
+    --panel-3: #191524;
+    --border: #282433;
     --text: #e7e9ea;
     --text-2: #c7cbd0;
-    --muted: #71767b;
+    --muted: #9691a4;
     /* keep the Wagmify violet accent instead of X blue */
     --accent: #8b5cf6;
     --accent-2: #b79bff;
@@ -1376,8 +1376,8 @@
     --danger: #f4212e;
     --text-3: #8b9096;
     --line: rgb(255 255 255 / 0.07);
-    --panel-1: #101215;
-    --panel-4: #2a2f34;
+    --panel-1: #050408;
+    --panel-4: #211c2d;
     --accent-line: rgb(139 92 246 / 0.45);
     --warn: #d8a13a;
   }
@@ -1403,16 +1403,20 @@
   .views, .density {
     display: flex; gap: 2px; align-items: center;
     border: 1px solid var(--line); border-radius: 10px;
-    background: var(--bg); padding: 3px;
+    background: linear-gradient(170deg, rgb(183 155 255 / 6%), transparent), var(--bg);
+    box-shadow: inset 0 1px rgb(255 255 255 / 5%);
+    padding: 3px;
   }
   .views button.ghost, .density button.ghost {
     border-radius: 7px; display: inline-flex; align-items: center;
     justify-content: center; height: 28px; border: 0;
   }
-  .views button.ghost.on, .density button.ghost.on {
-    background: var(--panel-3); color: var(--text);
-  }
   .views button.ghost:hover, .density button.ghost:hover { background: var(--panel-2); }
+  .views button.ghost.on, .density button.ghost.on {
+    background: linear-gradient(180deg, rgb(183 155 255 / 25%), rgb(139 92 246 / 12%));
+    box-shadow: inset 0 1px rgb(255 255 255 / 16%), inset 0 0 0 1px rgb(183 155 255 / 16%);
+    color: var(--text);
+  }
   .density button.ghost { width: 30px; padding: 0; }
   .brand .sub { max-width: 145px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
   .topbar .dot { width: 6px; height: 6px; }
@@ -1495,7 +1499,7 @@
   .layout { flex: 1; display: flex; min-height: 0; }
   .sidebar {
     width: 222px; flex: none; overflow-y: auto;
-    padding: 16px 0; background: var(--panel);
+    padding: 16px 0; background: var(--bg);
     border-right: 1px solid var(--line);
   }
   .side-head {
@@ -1553,6 +1557,14 @@
     position: sticky; top: -16px; z-index: 2; background: var(--bg);
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 14px 0; margin: -16px 0 12px; border-bottom: 1px solid var(--line);
+  }
+  @supports (backdrop-filter: blur(1px)) {
+    @media not (prefers-reduced-transparency: reduce) {
+      .content-head {
+        background: color-mix(in srgb, var(--bg) 84%, transparent);
+        backdrop-filter: blur(18px) saturate(125%);
+      }
+    }
   }
   .heading { flex: 1 1 110px; min-width: 0; }
   .heading h2 {
