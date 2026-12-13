@@ -401,6 +401,9 @@ impl Engine {
     }
 
     pub fn stop_all(&self) {
+        // Join the scheduler before clearing voices. Joining while holding
+        // the mixer lock would deadlock when the scheduler stops its voices.
+        self.stop_timeline();
         self.mixer.lock().unwrap().stop_all();
     }
 
@@ -516,6 +519,26 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_all_cancels_looping_timeline_during_silence() {
+        let engine = Engine::new(BusFormat::default(), Box::new(crate::output::NullOutput));
+        let clip = crate::timeline::Clip {
+            id: "later".into(),
+            path: "unused.wav".into(),
+            track: 0,
+            start: 60.0,
+            gain: 1.0,
+            edit: crate::arrangement::Edit { length: Some(1.0), ..Default::default() },
+        };
+        engine.play_timeline(vec![clip], true, 2.0).unwrap();
+        assert!(engine.timeline_status().playing);
+        engine.stop_all();
+        let status = engine.timeline_status();
+        assert!(!status.playing);
+        assert_eq!(status.position, 0.0);
+        assert_eq!(status.length, 0.0);
+    }
 
     #[test]
     fn input_ring_mixes_with_gain_and_drains() {

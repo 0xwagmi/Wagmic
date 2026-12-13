@@ -75,7 +75,7 @@
   let pps = 40;
   let nextId = 1;
   let position = 0;
-  let playing = false;
+  export let playing = false;
   let selected = "";
   let search = "";
   let lane: HTMLDivElement;
@@ -268,7 +268,7 @@
     playing = true;
     send("timeline_play", {clips: clips.map(payload), looped, from: position});
   }
-  function stop(reset = true) {
+  export function stop(reset = true) {
     generation++;
     if (playing) send("timeline_stop");
     playing = false;

@@ -574,7 +574,12 @@
     }
   }
 
+  let timeline: Timeline | undefined;
+  let timelinePlaying = false;
+
   async function stopAll() {
+    // Reset the transport immediately and queue a stop after any pending play.
+    timeline?.stop();
     await invoke("stop_all");
   }
 
@@ -1009,7 +1014,7 @@
         width="116px"
       />
       <button class="ghost" onclick={tone}>Test tone</button>
-      <button class="stop" onclick={stopAll} disabled={!voices.length}><Square size={12} fill="currentColor" /> Stop all</button>
+      <button class="stop" onclick={stopAll} disabled={!voices.length && !(view === "timeline" && timelinePlaying)}><Square size={12} fill="currentColor" /> Stop all</button>
     </div>
   </header>
 
@@ -1160,7 +1165,7 @@
   {:else if view === "pads"}
     <Pads sounds={allLibSounds} play={playPath} />
   {:else if view === "timeline"}
-    <Timeline sounds={allLibSounds} />
+    <Timeline bind:this={timeline} bind:playing={timelinePlaying} sounds={allLibSounds} />
   {:else}
     <Settings
       {theme}
