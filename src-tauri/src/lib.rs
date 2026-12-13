@@ -1485,6 +1485,53 @@ fn active_voices(state: tauri::State<'_, AppState>) -> Vec<VoiceInfo> {
 // Timeline / arranger
 // ---------------------------------------------------------------------------
 
+/// Stream decoded samples into a bounded peak envelope, even for files
+/// without duration tags. Halving the resolution doubles the time span.
+#[tauri::command]
+async fn timeline_peaks(path: String) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = std::path::Path::new(&path);
+        if !path.is_file() {
+            return Err("Audio file not found".to_owned());
+        }
+        let mut decoder = audio_core::decode::StreamDecoder::open(path, BusFormat::default())
+            .map_err(|e| e.to_string())?;
+        let mut chunk = Vec::new();
+        let mut peaks = Vec::with_capacity(4096);
+        let mut width = 128usize;
+        let mut used = 0;
+        let mut peak = 0u8;
+        loop {
+            chunk.clear();
+            if decoder.next_chunk(&mut chunk).map_err(|e| e.to_string())? == 0 {
+                break;
+            }
+            for sample in &chunk {
+                peak = peak.max((sample.abs() * 255.0).round() as u8);
+                used += 1;
+                if used == width {
+                    peaks.push(peak);
+                    used = 0;
+                    peak = 0;
+                    if peaks.len() == 4096 {
+                        for i in 0..2048 {
+                            peaks[i] = peaks[2 * i].max(peaks[2 * i + 1]);
+                        }
+                        peaks.truncate(2048);
+                        width *= 2;
+                    }
+                }
+            }
+        }
+        if used > 0 {
+            peaks.push(peak);
+        }
+        Ok(peaks)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Play a set of clips on the timeline. Clips overlapping in time are mixed.
 #[tauri::command]
 async fn timeline_play(
@@ -2099,6 +2146,7 @@ pub fn run() {
             seek_voice,
             set_master_gain,
             active_voices,
+            timeline_peaks,
             timeline_play,
             timeline_stop,
             timeline_status,
