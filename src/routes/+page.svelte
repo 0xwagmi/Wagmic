@@ -14,6 +14,7 @@
   import Timeline from "$lib/Timeline.svelte";
   import Online from "$lib/Online.svelte";
   import Update from "$lib/Update.svelte";
+  import AudioWaves from "$lib/AudioWaves.svelte";
   import MiniPlayer from "$lib/MiniPlayer.svelte";
   import { readPads, registerHotkeys, padForAccelerator } from "$lib/pads";
   import {
@@ -68,6 +69,11 @@
   let inputs: Device[] = [];
   let target = "Soundboard-Sink";
   let monitorOn = false;
+  let sidetone = false;
+  let deviceBusy = true;
+  let outputReady = false;
+  let chooseMic = false;
+  let chooseMonitor = false;
   let monitorTarget = "";
   let micMix = false;
   let micSource = "";
@@ -578,10 +584,7 @@
   /** Play only to your own output, so the call never hears it. */
   async function preview(s: Sound) {
     try {
-      if (!monitorOn) {
-        monitorOn = true;
-        await invoke("set_monitor", { enabled: true, target: monitorTarget || null });
-      }
+      if (!monitorOn && !(await changeDevice(() => setMonitor(true, monitorTarget)))) return;
       await invoke("play_sound", {
         path: s.path,
         gain: 1,
@@ -654,70 +657,84 @@
     if (typeof document !== "undefined") document.documentElement.dataset.theme = t;
   }
 
-  async function applyTarget() {
-    savePrefs();
+  // Never advertise or persist a route until the engine has accepted it.
+  async function changeDevice(change: () => Promise<void>) {
+    if (deviceBusy) return false;
+    deviceBusy = true;
     try {
-      await invoke("set_output_target", { target });
-      flash(`Mic output → ${target || "default sink"}`);
+      await change();
+      savePrefs();
+      return true;
     } catch (e) {
       flash(String(e));
+      return false;
+    } finally {
+      deviceBusy = false;
     }
+  }
+
+  async function setTarget(next: string) {
+    if (sidetone && next && next === monitorTarget) throw new Error("Turn off Hear myself before routing to the monitor device.");
+    await invoke("set_output_target", { target: next });
+    target = next;
+    outputReady = true;
   }
 
   async function useSoundboardMic() {
     if (!micSink) return;
-    const next = micSink.name;
-    await invoke("set_output_target", { target: next });
-    target = next;
-    savePrefs();
-  }
-
-  async function toggleMonitor() {
-    monitorOn = !monitorOn;
-    savePrefs();
+    if (deviceBusy) throw new Error("Audio devices are still connecting.");
+    deviceBusy = true;
     try {
-      await invoke("set_monitor", { enabled: monitorOn, target: monitorTarget || null });
-      flash(monitorOn ? "Monitor on" : "Monitor off");
-    } catch (e) {
-      flash(String(e));
+      await setTarget(micSink.name);
+      savePrefs();
+    } finally {
+      deviceBusy = false;
     }
   }
 
-  async function applyMonitorTarget() {
-    savePrefs();
-    if (monitorOn) {
-      try {
-        await invoke("set_monitor", { enabled: true, target: monitorTarget || null });
-      } catch (e) {
-        flash(String(e));
+  async function setMonitor(enabled: boolean, next: string) {
+    if (enabled && !monitorOn) chooseMonitor = true;
+    const active = await invoke<boolean>("set_monitor", { enabled, target: next || null });
+    if (active !== enabled) throw new Error("Monitor unavailable. Check your output device.");
+    chooseMonitor = false;
+    monitorOn = active;
+    monitorTarget = next;
+    sidetone = false;
+  }
+
+  async function setMic(enabled: boolean, source: string) {
+    if (enabled && !micMix) chooseMic = true;
+    if (enabled && !source) throw new Error("No microphone available. Connect a microphone and refresh devices.");
+    const active = await invoke<boolean>("set_input", { source: enabled ? source : null, gain: micGain });
+    if (active !== enabled) throw new Error("Microphone unavailable. Check your input device.");
+    chooseMic = false;
+    micMix = active;
+    micSource = source;
+    sidetone = false;
+  }
+
+  async function toggleSidetone() {
+    if (deviceBusy) return;
+    deviceBusy = true;
+    try {
+      if (!sidetone && monitorTarget && (monitorTarget === target || monitorTarget === mic?.sink)) {
+        flash("Choose headphones for Monitor, not the call output.");
+        return;
       }
+      sidetone = await invoke<boolean>("set_sidetone", { enabled: !sidetone });
+    } catch (e) {
+      flash(String(e));
+    } finally {
+      deviceBusy = false;
     }
   }
 
-  /** Toggle mixing your live voice into the virtual mic (app does the mix). */
-  async function toggleMic() {
-    micMix = !micMix;
-    if (micMix && !micSource) micSource = preferredSource();
-    savePrefs();
-    try {
-      const active = await invoke<boolean>("set_input", {
-        source: micMix ? micSource : null,
-        gain: micGain,
-      });
-      flash(active ? "Mic mixed in" : "Mic off");
-    } catch (e) {
-      flash(String(e));
-    }
-  }
-
-  async function applyMic() {
-    savePrefs();
-    if (!micMix) return;
-    try {
-      await invoke("set_input", { source: micSource || null, gain: micGain });
-    } catch (e) {
-      flash(String(e));
-    }
+  async function applyMicGain(input: HTMLInputElement) {
+    const value = input.valueAsNumber;
+    await changeDevice(async () => {
+      micGain = await invoke<number>("set_input_gain", { gain: value });
+    });
+    input.value = String(micGain);
   }
 
   async function createMic(inline = false) {
@@ -798,17 +815,19 @@
 
   onMount(() => {
     void (async () => {
+    let restoreMonitor = false;
+    let restoreMic = false;
     const storedPrefs = localStorage.getItem(LS_PREFS);
     if (storedPrefs) {
       try {
         const p = JSON.parse(storedPrefs);
         target = p.target ?? target;
-        monitorOn = p.monitorOn ?? monitorOn;
+        restoreMonitor = p.monitorOn === true;
         monitorTarget = p.monitorTarget ?? monitorTarget;
         loop = p.loop ?? loop;
         compactLibrary = p.compactLibrary === true;
         masterGain = p.masterGain ?? masterGain;
-        micMix = p.micMix ?? micMix;
+        restoreMic = p.micMix === true;
         micSource = p.micSource ?? micSource;
         micGain = p.micGain ?? micGain;
         retrigger = p.retrigger ?? retrigger;
@@ -846,31 +865,22 @@
     }
     if (!roots.length) roots = await invoke<string[]>("default_roots");
     localStorage.setItem(LS_ROOTS, JSON.stringify(roots));
-    await refreshDevices();
     try {
-      await invoke("set_output_target", { target });
-    } catch {
-      /* no mic yet */
-    }
-    if (micMix) {
-      if (!micSource) micSource = preferredSource();
-      if (micSource) {
-        savePrefs();
-        try {
-          await invoke("set_input", { source: micSource, gain: micGain });
-        } catch {
-          /* source gone */
-        }
+      await refreshDevices();
+      await setTarget(target).catch(() => { outputReady = false; });
+      const failures: string[] = [];
+      if (restoreMic) {
+        await setMic(true, micSource || preferredSource()).catch(() => failures.push("Microphone"));
       }
-    }
-    if (monitorOn) {
-      try {
-        await invoke("set_monitor", { enabled: true, target: monitorTarget || null });
-      } catch {
-        /* monitor device gone */
+      if (restoreMonitor) {
+        await setMonitor(true, monitorTarget).catch(() => failures.push("Monitor"));
       }
+      if (failures.length) flash(failures.join(" and ") + " unavailable. Check your devices and try again.");
+    } catch (e) {
+      flash(String(e));
+    } finally {
+      deviceBusy = false;
     }
-    if (roots.length) await refreshLibrary(false);
     poll = setInterval(pollVoices, 400);
     })();
     // Dropping files on the window opens the import panel with those files.
@@ -901,7 +911,7 @@
   $: sourceList = computeSources(nodes, inputs);
   $: targetSink = sinkList.find((s) => s.name === target);
   $: micSink = sinkList.find(s => s.name === mic?.sink);
-  $: targetOk = !!targetSink && (targetSink.virtual_mic || targetSink.name === mic?.sink);
+  $: targetOk = outputReady && !!targetSink && (targetSink.virtual_mic || targetSink.name === mic?.sink);
   $: sinkOpts = [
     { value: "", label: "default sink" },
     ...sinkList.map((s) => ({ value: s.name, label: s.label })),
@@ -963,46 +973,46 @@
       <label class="seg">
         Send to
         <Select
-          value={target}
+          value={outputReady ? target : ""}
           options={sinkOpts}
           onchange={(v) => {
-            target = v;
-            applyTarget();
+            void changeDevice(() => setTarget(v));
           }}
           title="Where soundboard audio is sent (your virtual mic)"
         />
       </label>
 
-      <button class="ghost" class:on={monitorOn} aria-pressed={monitorOn} onclick={toggleMonitor} title="Hear the mix yourself">
+      <button class="ghost" class:on={monitorOn} aria-pressed={monitorOn} disabled={deviceBusy} onclick={() => changeDevice(() => setMonitor(!monitorOn, monitorTarget))} title="Hear the mix yourself">
         <Headphones size={14} /> Monitor
       </button>
-      {#if monitorOn}
+      {#if monitorOn || chooseMonitor}
         <Select
-          value={monitorTarget}
+          value={monitorOn ? monitorTarget : ""}
+          placeholder="Choose output"
           options={monitorOpts}
           onchange={(v) => {
-            monitorTarget = v;
-            applyMonitorTarget();
+            void changeDevice(() => setMonitor(true, v));
           }}
           title="Monitor device"
           width="165px"
         />
       {/if}
 
-      <button class="ghost" class:on={micMix} aria-pressed={micMix} onclick={toggleMic} title="Mix your microphone into the virtual mic (talk + play sounds at once)">
+      <button class="ghost" class:on={micMix} aria-pressed={micMix} disabled={deviceBusy} onclick={() => changeDevice(() => setMic(!micMix, micSource || preferredSource()))} title="Mix your microphone into the virtual mic (talk + play sounds at once)">
         <Mic size={14} /> Mic
       </button>
-      {#if micMix}
+      {#if micMix || chooseMic}
         <Select
-          value={micSource}
+          value={micMix ? micSource : ""}
           options={sourceOpts}
           onchange={(v) => {
-            micSource = v;
-            applyMic();
+            void changeDevice(() => setMic(!!v, v));
           }}
           title="Voice source"
           width="185px"
         />
+      {/if}
+      {#if micMix}
         <label class="seg" title="Microphone level">
           <Mic size={14} />
           <input
@@ -1010,11 +1020,21 @@
             min="0"
             max="2"
             step="0.01"
-            bind:value={micGain}
-            onchange={applyMic}
+            disabled={deviceBusy}
+            value={micGain}
+            onchange={(e) => applyMicGain(e.currentTarget)}
           />
         </label>
       {/if}
+
+      {#if monitorOn && micMix}
+        <button class="ghost" class:on={sidetone} aria-pressed={sidetone}
+          disabled={deviceBusy} onclick={toggleSidetone}
+          title="Include your voice in Monitor. Use headphones to avoid feedback.">
+          Hear myself
+        </button>
+      {/if}
+      {#if inTauri}<AudioWaves voice={micMix} />{/if}
 
       <label class="seg" title="Master volume — all soundboard sounds">
         <Volume2 size={15} />

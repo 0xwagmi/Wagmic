@@ -15,7 +15,7 @@
 
   function choose(v: string) {
     open = false;
-    value = v;
+    // The owner commits the selection after any asynchronous device change.
     onchange(v);
   }
 

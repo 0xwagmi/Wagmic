@@ -224,6 +224,16 @@ fn set_monitor(
 }
 
 #[tauri::command]
+fn set_sidetone(state: tauri::State<'_, AppState>, enabled: bool) -> bool {
+    state.engine.set_sidetone(enabled)
+}
+
+#[tauri::command]
+fn audio_peaks(state: tauri::State<'_, AppState>) -> [f32; 2] {
+    state.engine.take_audio_peaks()
+}
+
+#[tauri::command]
 fn monitor_status(state: tauri::State<'_, AppState>) -> bool {
     state.engine.monitor_enabled()
 }
@@ -2125,6 +2135,8 @@ pub fn run() {
             set_output_target,
             set_monitor,
             monitor_status,
+            set_sidetone,
+            audio_peaks,
             set_input,
             set_input_gain,
             set_denoise,

@@ -41,12 +41,19 @@ impl InputRing {
             self.buf.pop_front();
         }
     }
-    fn mix_into(&mut self, out: &mut [f32], gain: f32) {
+    // Drain once: the call and optional headphone return get identical voice samples.
+    fn mix_into(&mut self, out: &mut [f32], gain: f32, mut monitor: Option<&mut [f32]>) -> f32 {
         let n = out.len().min(self.buf.len());
-        for i in 0..n {
-            out[i] += self.buf[i] * gain;
+        let mut peak = 0.0_f32;
+        for (i, sample) in self.buf.drain(0..n).enumerate() {
+            let voice = sample * gain;
+            peak = peak.max(voice.abs());
+            out[i] += voice;
+            if let Some(mon) = monitor.as_deref_mut() {
+                mon[i] += voice;
+            }
         }
-        self.buf.drain(0..n);
+        peak
     }
     fn clear(&mut self) {
         self.buf.clear();
@@ -75,6 +82,9 @@ pub struct Engine {
     outputs_tx: std::sync::mpsc::Sender<OutputSwap>,
     /// Whether a monitor output is active (read without blocking).
     monitor_on: Arc<AtomicBool>,
+    sidetone: Arc<AtomicBool>,
+    // Nonnegative float bits sort as unsigned integers. Hold short transients between UI reads.
+    peaks: Arc<[AtomicU32; 2]>,
     input: Arc<Mutex<InputSlot>>,
     input_ring: Arc<Mutex<InputRing>>,
     input_gain: Arc<AtomicU32>,
@@ -99,6 +109,8 @@ impl Engine {
             mixer: Arc::new(Mutex::new(Mixer::new(format.channels))),
             outputs_tx,
             monitor_on: Arc::new(AtomicBool::new(false)),
+            sidetone: Arc::new(AtomicBool::new(false)),
+            peaks: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
             input: Arc::new(Mutex::new(InputSlot { input: None })),
             input_ring: Arc::new(Mutex::new(InputRing::new(format.channels as usize))),
             input_gain: Arc::new(AtomicU32::new(1.0f32.to_bits())),
@@ -127,6 +139,8 @@ impl Engine {
         let mixer = self.mixer.clone();
         let ring = self.input_ring.clone();
         let gain = self.input_gain.clone();
+        let sidetone = self.sidetone.clone();
+        let peaks = self.peaks.clone();
         let running = self.running.clone();
 
         let handle = thread::Builder::new()
@@ -155,13 +169,18 @@ impl Engine {
                         };
                         mx.render(&mut mic_buf, mon_slice);
                     }
-                    // the live input goes to the mic bus only (not the monitor,
-                    // which would echo your own voice back at you)
-                    {
-                        let g = f32::from_bits(gain.load(Ordering::Relaxed));
-                        ring.lock().unwrap().mix_into(&mut mic_buf, g);
+                    let hear_voice = mon_out.is_some() && sidetone.load(Ordering::Relaxed);
+                    let g = f32::from_bits(gain.load(Ordering::Relaxed));
+                    let voice_peak = ring.lock().unwrap().mix_into(
+                        &mut mic_buf, g, hear_voice.then_some(mon_buf.as_mut_slice()),
+                    );
+                    if hear_voice {
+                        mixer::soft_limit(&mut mon_buf);
                     }
                     mixer::soft_limit(&mut mic_buf);
+                    let output_peak = mic_buf.iter().fold(0.0_f32, |p, x| p.max(x.abs()));
+                    peaks[0].fetch_max(voice_peak.to_bits(), Ordering::Relaxed);
+                    peaks[1].fetch_max(output_peak.to_bits(), Ordering::Relaxed);
 
                     let mic_failed = mic_out.push(&mic_buf).is_err();
                     if let Some(m) = mon_out.as_mut() {
@@ -234,11 +253,12 @@ impl Engine {
         if let Some(o) = output.as_mut() {
             o.start()?;
         }
-        self.monitor_on
-            .store(output.is_some(), Ordering::Relaxed);
+        let enabled = output.is_some();
         self.outputs_tx
             .send(OutputSwap::Monitor(output))
             .map_err(|_| anyhow::anyhow!("audio writer stopped"))?;
+        self.sidetone.store(false, Ordering::Relaxed);
+        self.monitor_on.store(enabled, Ordering::Relaxed);
         Ok(())
     }
 
@@ -259,8 +279,19 @@ impl Engine {
         if let Some(mut o) = old {
             o.stop();
         }
+        self.sidetone.store(false, Ordering::Relaxed);
         self.input_ring.lock().unwrap().clear();
         Ok(())
+    }
+
+    pub fn set_sidetone(&self, enabled: bool) -> bool {
+        let active = enabled && self.monitor_enabled() && self.input_active();
+        self.sidetone.store(active, Ordering::Relaxed);
+        active
+    }
+
+    pub fn take_audio_peaks(&self) -> [f32; 2] {
+        std::array::from_fn(|i| f32::from_bits(self.peaks[i].swap(0, Ordering::Relaxed)))
     }
 
     pub fn input_active(&self) -> bool {
@@ -541,11 +572,26 @@ mod tests {
     }
 
     #[test]
+    fn sidetone_preserves_call_and_monitor_only_audio() {
+        for enabled in [false, true] {
+            let mut ring = InputRing::new(1);
+            ring.push(&[0.5, -1.0]);
+            let mut call = [0.25; 3];
+            let mut headphones = [0.125; 3];
+            let peak = ring.mix_into(&mut call, 0.5, enabled.then_some(&mut headphones[..]));
+            assert_eq!(peak, 0.5);
+            assert_eq!(call, [0.5, -0.25, 0.25]);
+            assert_eq!(headphones, if enabled { [0.375, -0.375, 0.125] } else { [0.125; 3] });
+            assert_eq!(ring.mix_into(&mut call, 1.0, None), 0.0);
+        }
+    }
+
+    #[test]
     fn input_ring_mixes_with_gain_and_drains() {
         let mut ring = InputRing::new(2);
         ring.push(&[0.5, 0.5, 0.5, 0.5]);
         let mut out = vec![0.1f32; 4];
-        ring.mix_into(&mut out, 0.5);
+        ring.mix_into(&mut out, 0.5, None);
         assert!((out[0] - 0.35).abs() < 1e-6);
         assert_eq!(ring.buf.len(), 0);
     }
