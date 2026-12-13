@@ -34,6 +34,8 @@
 <script lang="ts">
   export let path: string;
   export let width: number;
+  export let from: number;
+  export let to: number;
   $: job = load(path);
   $: bars = Math.max(1, Math.min(2048, Math.floor(width / 3)));
 </script>
@@ -42,7 +44,7 @@
   <span>Loading waveform…</span>
 {:then peaks}
   {#if peaks.length}
-    {@const wave = envelope(peaks, bars)}
+    {@const wave = envelope(peaks.slice(Math.floor(from*peaks.length), Math.ceil(to*peaks.length)), bars)}
     <svg viewBox="0 -1 {wave.count} 2" preserveAspectRatio="none" aria-hidden="true">
       <path d={wave.d} stroke="currentColor" stroke-width=".73" />
     </svg>

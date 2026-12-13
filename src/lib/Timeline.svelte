@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { Play, Pause, Square, Repeat, Plus, X, Music, Search, SkipBack, Trash2 } from "$lib/icons";
 
+  import { Download } from "$lib/icons";
   import Undo from "lucide-svelte/icons/undo-2";
   import Redo from "lucide-svelte/icons/redo-2";
   import Magnet from "lucide-svelte/icons/magnet";
@@ -26,6 +27,10 @@
     start: number;
     dur: number;
     gain: number;
+    offset: number;
+    source: number;
+    fadeIn: number;
+    fadeOut: number;
   };
   type Status = { playing: boolean; position: number; length: number };
 
@@ -45,7 +50,7 @@
   const ppsFromSlider = (v: number) => clampPps(MIN_PPS * Math.pow(MAX_PPS / MIN_PPS, v / 1000));
   const sliderFromPps = (p: number) => (1000 * Math.log(p / MIN_PPS)) / Math.log(MAX_PPS / MIN_PPS);
 
-  const HEADER = 104;
+  const HEADER = 140;
   const ROW = 70;
   const RULER = 32;
   const colors = ["#b397ff", "#75b8ff", "#63d8bc", "#f0b46a", "#f68fb5", "#9faaff"];
@@ -60,6 +65,11 @@
 
   let clips: Clip[] = [];
   let names = Array.from({length: TRACKS}, (_, i) => "Track " + (i + 1));
+  type Mix = {mute:boolean; solo:boolean; volume:number};
+  let mix: Mix[] = names.map(() => ({mute:false, solo:false, volume:1}));
+  let exporting = false;
+  $: active = clips.find(c => c.id === selected);
+  $: solo = mix.some(m => m.solo);
   let looped = false;
   let magnetic = true;
   let pps = 40;
@@ -102,10 +112,11 @@
     try {
       const data = JSON.parse(localStorage.getItem(LS) || "{}");
       if (Array.isArray(data.clips)) {
-        clips = data.clips.map((c: Clip) => ({ ...c, gain: c.gain ?? 1 }));
+        clips = data.clips.map((c: Clip) => ({ ...c, offset:c.offset ?? 0, source:c.source ?? c.dur, fadeIn:c.fadeIn ?? 0, fadeOut:c.fadeOut ?? 0, gain:c.gain ?? 1 }));
         nextId = clips.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0) + 1;
       }
       if (Array.isArray(data.names)) names = names.map((n,i) => data.names[i] || n);
+      if (Array.isArray(data.mix)) mix = mix.map((m,i) => ({...m,...data.mix[i]}));
       looped = data.looped === true;
       magnetic = data.magnetic !== false;
       if (typeof data.pps === "number") pps = clampPps(data.pps);
@@ -114,15 +125,15 @@
 
   function save() {
     try {
-      localStorage.setItem(LS, JSON.stringify({ clips, looped, pps, names, magnetic }));
+      localStorage.setItem(LS, JSON.stringify({ clips, looped, pps, names, mix, magnetic }));
     } catch { flash("Could not save this arrangement"); }
   }
 
   // Immutable clip arrays make each gesture one reversible edit.
-  type Snapshot = { clips: Clip[]; selected: string; names: string[] };
+  type Snapshot = { clips: Clip[]; selected: string; names: string[]; mix: Mix[] };
   let past: Snapshot[] = [];
   let future: Snapshot[] = [];
-  const snapshot = () => ({ clips, selected, names });
+  const snapshot = () => ({ clips, selected, names, mix });
   function remember(before: Snapshot) {
     past = [...past.slice(-79), before];
     future = [];
@@ -139,8 +150,10 @@
       past = past.slice(0, -1);
     }
     const old = clips;
-    ({ clips, selected, names } = previous);
-    sync(old);
+    const changedMix = mix !== previous.mix;
+    ({ clips, selected, names, mix } = previous);
+    if (changedMix && playing && clips.length) play();
+    else sync(old);
     save();
   }
 
@@ -165,7 +178,7 @@
     const free = names.findIndex((_, i) => !clips.some(c =>
       c.track === i && start < c.start + c.dur && c.start < start + dur));
     insert({ id: String(nextId++), path: s.path, name: label(s), gain: 1,
-      start, dur, track: track ?? Math.max(0, free) });
+      start, dur, source:dur, offset:0, fadeIn:0, fadeOut:0, track: track ?? Math.max(0, free) });
   }
   function duplicate(id: string) {
     const c = clips.find(c => c.id === id);
@@ -188,7 +201,40 @@
   let poll: ReturnType<typeof setInterval>;
   let polling = false;
   let disposed = false;
-  const payload = ({id, path, start, track, gain}: Clip) => ({id, path, start, track, gain});
+  function payload(c: Clip) {
+    const {id, path, start, track} = c;
+    const m = mix[track];
+    const silent = m.mute || (mix.some(t => t.solo) && !m.solo);
+    return {id, path, start, track, gain:silent ? 0 : c.gain*m.volume,
+      edit:{offset:c.offset,length:c.dur,fade_in:c.fadeIn,fade_out:c.fadeOut}};
+  }
+  function adjust(i:number, patch:Partial<Mix>) {
+    const before = snapshot();
+    mix = mix.map((m,j) => j === i ? {...m,...patch} : m);
+    remember(before);
+    if (playing) play();
+  }
+  function changeClip(c:Clip, patch:Partial<Clip>) {
+    const before = snapshot();
+    clips = clips.map(item => item === c ? {...c,...patch} : item);
+    remember(before);
+    sync(before.clips);
+  }
+  function fade(c:Clip, side:"fadeIn"|"fadeOut", input:HTMLInputElement) {
+    const seconds = Math.max(0, Math.min(c.dur, input.valueAsNumber || 0));
+    input.value = String(seconds);
+    if (seconds !== c[side]) changeClip(c,{[side]:seconds});
+  }
+  async function exportWav() {
+    if (exporting) return;
+    const arrangement = clips.map(payload);
+    if (!arrangement.some(c => c.gain > 0)) return flash("Unmute a clip or raise its volume first");
+    exporting = true;
+    try {
+      if (await invoke<boolean>("timeline_export", {clips:arrangement})) flash("WAV exported");
+    } catch(e) { flash(String(e)); }
+    finally { exporting = false; }
+  }
   function send(command: string, args: Record<string, unknown> = {}) {
     const run = generation;
     commands = commands.then(async () => {
@@ -202,6 +248,12 @@
   function sync(old: Clip[]) {
     if (!clips.length) { stop(); return; }
     if (!playing) return;
+    // A running voice has its own decoder and envelope. Restart from the
+    // playhead for changed edits; additions and removals stay incremental.
+    if (clips.some(c => old.some(o => o.id === c.id && o !== c))) {
+      play();
+      return;
+    }
     for (const c of old) {
       if (!clips.some(n => n.id === c.id)) send("timeline_remove_clip", {id: c.id});
     }
@@ -274,6 +326,7 @@
 
   type Gesture =
     | {kind: "scrub"}
+    | {kind: "trim"; side:"left"|"right"; before:Snapshot; clip:Clip; x:number}
     | {kind: "source"; sound: Sound; x: number; y: number}
     | {kind: "move"; before: Snapshot; clip: Clip; dx: number; x: number; y: number; copy: boolean};
   let gesture: Gesture | null = null;
@@ -292,7 +345,7 @@
     moved = false;
     gesture = action;
     // The clip element is replaced when crossing tracks; capture on the stable lane.
-    const target = action.kind === "move" ? lane : e.currentTarget as HTMLElement;
+    const target = action.kind === "move" || action.kind === "trim" ? lane : e.currentTarget as HTMLElement;
     target.setPointerCapture(e.pointerId);
     if (action.kind === "scrub") {
       selected = "";
@@ -309,6 +362,21 @@
     if (!g) return;
     const p = point(e);
     if (g.kind === "scrub") { position = Math.min(span / pps, p.time); return; }
+    if (g.kind === "trim") {
+      const c = g.clip;
+      const min = Math.min(.025, c.source);
+      const delta = (e.clientX - g.x) / pps;
+      if (!moved && Math.abs(delta * pps) < 2) return;
+      moved = true;
+      const shift = g.side === "left"
+        ? Math.max(-c.offset, Math.min(c.dur-min, snap(c.start+delta)-c.start)) : 0;
+      const dur = g.side === "left" ? c.dur-shift
+        : Math.max(min, Math.min(c.source-c.offset, snap(c.start+c.dur+delta)-c.start));
+      clips = g.before.clips.map(item => item !== c ? item : {...c,
+        offset:c.offset+shift, start:c.start+shift, dur,
+        fadeIn:Math.min(c.fadeIn,dur), fadeOut:Math.min(c.fadeOut,dur)});
+      return;
+    }
     if (!moved && Math.hypot(e.clientX-g.x, e.clientY-g.y) < 4) return;
     moved = true;
     if (g.kind === "source") {
@@ -335,7 +403,7 @@
         clips = g.before.clips;
         selected = g.before.selected;
       } else {
-        if (g.copy) nextId++;
+        if (g.kind === "move" && g.copy) nextId++;
         remember(g.before);
         sync(g.before.clips);
       }
@@ -347,6 +415,10 @@
     context = {id, x:Math.min(e.clientX, innerWidth-190), y:Math.min(e.clientY, innerHeight-92)};
   }
   function key(e: KeyboardEvent) {
+    if (e.key === "Enter" && (e.target as HTMLElement)?.matches('input[type="number"]')) {
+      (e.target as HTMLInputElement).blur();
+      return;
+    }
     if (e.key === "Escape") { context = null; finish(true); selected = ""; return; }
     if (gesture || e.defaultPrevented || (e.target as HTMLElement)?.matches("input:not([type=range]), textarea, [contenteditable=true]")) return;
     const mod = e.ctrlKey || e.metaKey;
@@ -411,6 +483,9 @@
         <button title="Zoom in" onclick={() => zoom(pps * 1.5)}><Plus size={14}/></button>
         <button title="Fit arrangement" onclick={fit}>Fit</button>
       </div>
+      <button class="export" title="Export stereo WAV · 48 kHz" disabled={!clips.length || exporting} onclick={exportWav}>
+        <Download size={14}/>{exporting ? "Exporting…" : "WAV"}
+      </button>
       <button title="Clear arrangement" disabled={!clips.length} onclick={() => remove()}><Trash2 size={15}/></button>
     </div>
 
@@ -429,13 +504,22 @@
           <div class="track" style="--color:{colors[i]}">
             <button class="grid" aria-label="Seek on {name}" onpointerdown={e => start(e,{kind:"scrub"})}></button>
             {#each clips.filter(c => c.track === i) as clip (clip.id)}
-              <button class="clip" class:selected={selected === clip.id}
+              <button class="clip" class:silent={mix[i].mute || (solo && !mix[i].solo) || !mix[i].volume || !clip.gain} class:selected={selected === clip.id}
                 style="left:{HEADER+clip.start*pps}px;width:{Math.max(5,clip.dur*pps)}px"
                 title="{clip.name} · {fmt(clip.dur,true)}" onpointerdown={e => grab(e,clip)}
                 oncontextmenu={e => menu(e,clip.id)} onclick={e => { if (!e.detail) selected = clip.id; }}>
                 <div class="caption"><span>{clip.name}</span>{#if clip.dur*pps > 92}<small>{clip.dur.toFixed(2)}s</small>{/if}</div>
-                <div class="wave"><Waveform path={clip.path} width={clip.dur*pps}/></div>
+                <div class="wave"><Waveform path={clip.path} width={clip.dur*pps} from={clip.offset/clip.source} to={(clip.offset+clip.dur)/clip.source}/></div>
+                {#if clip.fadeIn}<i class="fade in" style="width:{clip.fadeIn/clip.dur*100}%"></i>{/if}
+                {#if clip.fadeOut}<i class="fade out" style="width:{clip.fadeOut/clip.dur*100}%"></i>{/if}
               </button>
+              {#if selected === clip.id}
+                {#each ["left","right"] as side}
+                  <button class="handle" title={side === "left" ? "Trim start" : "Trim end"}
+                    style="left:{HEADER+(clip.start+(side === 'left' ? 0 : clip.dur))*pps-4}px"
+                    onpointerdown={e => start(e,{kind:"trim",side:side === "left" ? "left" : "right",clip,before:snapshot(),x:e.clientX})}></button>
+                {/each}
+              {/if}
             {/each}
             {#if ghost && ghost.track === i}
               <div class="clip ghost" style="left:{HEADER+ghost.start*pps}px;width:{ghost.dur*pps}px">{ghost.name}</div>
@@ -445,6 +529,12 @@
               <input aria-label="Track {i+1} name" maxlength="28" value={name}
                 onchange={e => {rename(i,e.currentTarget.value); e.currentTarget.value = names[i];}}
                 onkeydown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}/>
+              <div class="mixer">
+                <button title="Mute {name}" aria-pressed={mix[i].mute} onclick={() => adjust(i,{mute:!mix[i].mute})}>M</button>
+                <button title="Solo {name}" aria-pressed={mix[i].solo} onclick={() => adjust(i,{solo:!mix[i].solo})}>S</button>
+                <input type="range" aria-label="{name} volume" title="{Math.round(mix[i].volume*100)}%" min="0" max="2" step=".01"
+                  value={mix[i].volume} onchange={e => adjust(i,{volume:e.currentTarget.valueAsNumber})}/>
+              </div>
             </div>
           </div>
         {/each}
@@ -454,9 +544,23 @@
         {/if}
       </div>
     </div>
+    {#if active}
+      {@const c = active}
+      <div class="inspector">
+        <strong title={c.name}>{c.name}</strong>
+        <label>Volume <input type="range" min="0" max="2" step=".01" value={c.gain}
+          onchange={e => changeClip(c,{gain:e.currentTarget.valueAsNumber})}/>{Math.round(c.gain*100)}%</label>
+        <label>Fade in <input type="number" min="0" max={c.dur} step=".05" value={c.fadeIn} onchange={e => fade(c,"fadeIn",e.currentTarget)}/>s</label>
+        <label>Fade out <input type="number" min="0" max={c.dur} step=".05" value={c.fadeOut} onchange={e => fade(c,"fadeOut",e.currentTarget)}/>s</label>
+        <button title="Restore full source length" disabled={c.dur >= c.source}
+          onclick={() => changeClip(c,{start:Math.max(0,c.start-c.offset),offset:0,dur:c.source})}>Reset trim</button>
+        <button title="Deselect clip" onclick={() => selected=""}><X size={14}/></button>
+      </div>
+    {:else}
     <footer>{clips.length} {clips.length === 1 ? "clip" : "clips"} · {magnetic ? "Snap 100 ms" : "Free placement"}
       <span>Space to play · Alt-drag to copy · Ctrl-scroll to zoom</span>
     </footer>
+    {/if}
   </section>
   {#if context}
     {@const id = context.id}
@@ -521,10 +625,28 @@
   .wave { height:calc(100% - 22px); padding:3px; box-sizing:border-box; }
   .ghost { opacity:.7; pointer-events:none; border-style:dashed; }
   .empty { position:absolute; top:180px; text-align:center; color:#aaaab3; pointer-events:none; }
+  .name { flex-wrap:wrap; row-gap:0; align-content:center; }
+  .mixer,.inspector { display:flex; align-items:center; gap:5px; }
+  .mixer { width:100%; }
+  .mixer button { min-width:22px; height:21px; border-radius:5px; background:#ffffff0a; font-size:10px; font-weight:600; }
+  .mixer button[aria-pressed=true] { color:black; background:var(--color); }
+  .mixer input { width:55px; accent-color:var(--color); }
+  .silent { opacity:.4; }
+  .handle { position:absolute; top:22px; z-index:3; min-width:8px; height:25px; background:#fafafa; border:1px solid #0005; cursor:ew-resize; touch-action:none; }
+  .handle:hover:not(:disabled) { background:#bfa7ff; }
+  .fade { position:absolute; top:22px; bottom:0; background:#02020888; clip-path:polygon(0 0,100% 0,0 100%); pointer-events:none; }
+  .in { left:0; }
+  .out { right:0; transform:scaleX(-1); }
+  .inspector { flex-wrap:wrap; font-size:11px; }
+  .inspector strong { max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-right:auto; }
+  .inspector label { gap:4px; min-height:28px; padding:0 6px; }
+  .inspector input { color:white; width:52px; accent-color:#bfa7ff; }
+  .export,.inspector button { padding:0 8px; gap:5px; }
+  .export { color:#d5c8ff; background:#ad92ff14; }
   footer { justify-content:space-between; padding:0 3px; }
   .clip-menu,.toast { position:fixed; z-index:100; padding:6px; }
   .clip-menu button { width:164px; padding:0 8px; }
   .clip-menu small { margin-left:auto; }
-  .toast { bottom:52px; left:50%; translate:-50%; padding:12px 18px; }
+  .toast { bottom:110px; pointer-events:none; left:50%; translate:-50%; padding:12px 18px; }
   @media(max-width:1000px) { footer span,output small { display:none; } .transport { gap:0; } }
 </style>

@@ -82,6 +82,7 @@ pub struct StreamDecoder {
     target: BusFormat,
     resampler: StreamResampler,
     tmp: Vec<f32>,
+    window: Option<crate::arrangement::Window>,
     total_frames: u64,
     duration_secs: f32,
 }
@@ -140,6 +141,7 @@ impl StreamDecoder {
             target,
             resampler: StreamResampler::new(src_rate, target.rate, target.channels),
             tmp: Vec::new(),
+            window: None,
             total_frames,
             duration_secs,
         })
@@ -156,6 +158,45 @@ impl StreamDecoder {
     /// Decode the next packet's worth of audio into `out`. Returns the number of
     /// interleaved samples appended, or `0` at end-of-stream.
     pub fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<usize> {
+        if self.window.is_none() {
+            return self.packet(out);
+        }
+        let start = out.len();
+        while !self.window.as_ref().unwrap().finished() {
+            if self.packet(out)? == 0 {
+                break;
+            }
+            self.window.as_mut().unwrap().apply(out, start);
+            if out.len() > start {
+                break;
+            }
+        }
+        Ok(out.len() - start)
+    }
+
+    pub(crate) fn set_edit(&mut self, edit: crate::arrangement::Edit, skip: f64) -> Result<()> {
+        let offset = edit.offset + skip;
+        let mut discard = offset;
+        if offset > 0.0 {
+            // Accurate seeks land on packet boundaries. Drop the remaining
+            // samples, or decode from zero if the format cannot seek.
+            if let Ok(hit) = self.format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time: Time::try_from_secs_f64(offset).unwrap_or(Time::ZERO),
+                    track_id: Some(self.track_id),
+                },
+            ) {
+                self.decoder.reset();
+                discard = (hit.required_ts.get() - hit.actual_ts.get()).max(0) as f64
+                    / self.src_rate.max(1) as f64;
+            }
+        }
+        self.window = Some(crate::arrangement::Window::new(edit, self.target, skip, discard));
+        Ok(())
+    }
+
+    fn packet(&mut self, out: &mut Vec<f32>) -> Result<usize> {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,

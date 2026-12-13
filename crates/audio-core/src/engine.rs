@@ -348,6 +348,22 @@ impl Engine {
         Ok((id, took))
     }
 
+    pub(crate) fn play_segment(
+        &self,
+        key: String,
+        label: String,
+        path: std::path::PathBuf,
+        gain: f32,
+        route: Route,
+        edit: crate::arrangement::Edit,
+        skip: f64,
+    ) -> Result<VoiceId> {
+        let voice = crate::stream::segment(path, self.format, false, skip, Some(edit))?;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.mixer.lock().unwrap().add_stream(id, key, label, voice, gain, false, route);
+        Ok(id)
+    }
+
     pub fn play_stream_from(
         &self,
         key: impl Into<String>,

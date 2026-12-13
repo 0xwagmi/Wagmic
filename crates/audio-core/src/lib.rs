@@ -22,6 +22,7 @@ pub mod resample;
 pub mod stream;
 pub mod tags;
 pub mod timeline;
+pub mod arrangement;
 pub mod virtualmic;
 
 pub use bus::BusFormat;

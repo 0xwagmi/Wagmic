@@ -356,6 +356,7 @@ fn cmd_timeline(args: &[String]) -> Result<()> {
             id: i.to_string(),
             path,
             track: i,
+            edit: Default::default(),
             start,
             gain: 1.0,
         });
@@ -376,6 +377,7 @@ fn cmd_timeline(args: &[String]) -> Result<()> {
                 id: format!("add{}", adds.len()),
                 path,
                 track: adds.len() % 6,
+                edit: Default::default(),
                 start,
                 gain: 1.0,
             },

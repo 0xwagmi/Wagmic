@@ -220,10 +220,22 @@ pub fn spawn_from(
     looped: bool,
     skip_secs: f64,
 ) -> Result<StreamVoice> {
+    segment(path, fmt, looped, skip_secs, None)
+}
+
+pub(crate) fn segment(
+    path: PathBuf,
+    fmt: BusFormat,
+    looped: bool,
+    skip_secs: f64,
+    edit: Option<crate::arrangement::Edit>,
+) -> Result<StreamVoice> {
     let mut decoder = StreamDecoder::open(&path, fmt)?;
     let total = decoder.total_frames();
     let mut played = 0u64;
-    if skip_secs > 0.0 && total > 0 {
+    if let Some(edit) = edit {
+        decoder.set_edit(edit, skip_secs)?;
+    } else if skip_secs > 0.0 && total > 0 {
         let dur = decoder.duration_secs() as f64;
         let target = ((skip_secs.min(dur) / dur.max(1e-9)) * total as f64) as u64;
         if target > 0 && target < total {

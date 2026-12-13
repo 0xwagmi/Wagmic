@@ -293,6 +293,7 @@ dependencies = [
  "base64 0.22.1",
  "bytemuck",
  "cpal",
+ "hound",
  "libc",
  "log",
  "nnnoiseless",
@@ -302,6 +303,7 @@ dependencies = [
  "serde",
  "serde_json",
  "symphonia",
+ "tempfile",
 ]
 
 [[package]]

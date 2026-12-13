@@ -1485,6 +1485,23 @@ fn active_voices(state: tauri::State<'_, AppState>) -> Vec<VoiceInfo> {
 // Timeline / arranger
 // ---------------------------------------------------------------------------
 
+#[tauri::command]
+async fn timeline_export(app: tauri::AppHandle, clips: Vec<Clip>) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app.dialog().file().add_filter("WAV audio", &["wav"])
+            .set_file_name("Arrangement.wav").blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
+            return Err("Choose a filename ending in .wav".into());
+        }
+        audio_core::arrangement::export(clips, &path).map_err(|e| format!("{e:#}"))?;
+        Ok(true)
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// Stream decoded samples into a bounded peak envelope, even for files
 /// without duration tags. Halving the resolution doubles the time span.
 #[tauri::command]
@@ -2146,6 +2163,7 @@ pub fn run() {
             seek_voice,
             set_master_gain,
             active_voices,
+            timeline_export,
             timeline_peaks,
             timeline_play,
             timeline_stop,

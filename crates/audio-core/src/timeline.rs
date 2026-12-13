@@ -42,6 +42,8 @@ pub struct Clip {
     /// Fader for this clip.
     #[serde(default = "default_gain")]
     pub gain: f32,
+    #[serde(default)]
+    pub edit: crate::arrangement::Edit,
 }
 
 fn default_gain() -> f32 {
@@ -185,7 +187,7 @@ impl Player {
         if clip.start < 0.0 {
             return Err("clip start must not be negative".into());
         }
-        let dur = duration_of(&clip.path, &self.engine);
+        let dur = clip.edit.duration(|| duration_of(&clip.path, &self.engine));
         let len = {
             let mut a = self.arrangement.lock().unwrap();
             a.put(clip, dur);
@@ -240,7 +242,7 @@ impl Drop for Player {
 pub fn length_with(clips: &[Clip], dur: impl Fn(&str) -> f64) -> f64 {
     clips
         .iter()
-        .map(|c| c.start.max(0.0) + dur(&c.path).max(0.0))
+        .map(|c| c.start.max(0.0) + c.edit.duration(|| dur(&c.path)))
         .fold(0.0, f64::max)
 }
 
@@ -265,7 +267,7 @@ pub fn play(
     let from = from_secs.max(0.0);
     let clips: Vec<Clip> = clips.into_iter().filter(|c| c.start >= 0.0).collect();
     // Probe each file once, up front: the scheduler must never block on I/O.
-    let durs: Vec<f64> = clips.iter().map(|c| duration_of(&c.path, &engine)).collect();
+    let durs: Vec<f64> = clips.iter().map(|c| c.edit.duration(|| duration_of(&c.path, &engine))).collect();
     let arrangement = Arc::new(Mutex::new(Arrangement::new(clips, durs, from)));
     let length = arrangement.lock().unwrap().length();
 
@@ -346,7 +348,7 @@ fn run(
                 // Scrub support: if the playhead is already inside this clip,
                 // start it part-way through instead of from the top.
                 let skip = (pos - a.clips[i].start).max(0.0);
-                if skip >= a.durs[i] - 0.02 {
+                if skip >= a.durs[i] || a.clips[i].gain <= 0.0 {
                     continue; // entirely behind the playhead — nothing to hear
                 }
                 due.push((a.clips[i].clone(), skip, a.durs[i]));
@@ -402,8 +404,17 @@ fn spawn_clip(
             if stop.stop.load(Ordering::Relaxed) {
                 return; // the timeline was stopped while we were starting
             }
-            match eng.play_stream_from(key, label, path, gain, false, route, skip) {
-                Ok(id) => ids.lock().unwrap().push((clip_id, id)),
+            match eng.play_segment(key, label, path, gain, route, clip.edit, skip) {
+                Ok(id) => {
+                    // A trim or mixer edit can replace this player while the
+                    // decoder opens. Never leave a late voice in the mixer.
+                    let mut voices = ids.lock().unwrap();
+                    if stop.stop.load(Ordering::Relaxed) || !stop.playing.load(Ordering::Relaxed) {
+                        eng.stop(id);
+                    } else {
+                        voices.push((clip_id, id));
+                    }
+                }
                 Err(e) => log::error!("[timeline] {e}"),
             }
         });
@@ -417,7 +428,7 @@ mod tests {
     use super::*;
 
     fn clip(id: &str, start: f64) -> Clip {
-        Clip { id: id.into(), path: format!("/{id}.mp3"), track: 0, start, gain: 1.0 }
+        Clip { id: id.into(), path: format!("/{id}.mp3"), track: 0, start, gain: 1.0, edit: Default::default() }
     }
 
     #[test]
@@ -503,6 +514,7 @@ mod tests {
             track: 3,
             start: 12.5,
             gain: 0.4,
+            edit: Default::default(),
         };
         let back: Clip = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(back.id, c.id);
