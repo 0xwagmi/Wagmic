@@ -1164,10 +1164,20 @@ fn unsave_online(path: String) -> Result<(), String> {
 /// Delete `path`, but only if it really sits inside `base` (the Online folder).
 /// Missing files are success: the UI just needs to forget them.
 fn remove_saved(base: &std::path::Path, path: &str) -> Result<(), String> {
-    let base = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
+    let base = base.canonicalize().map_err(|e| format!("cannot resolve Online folder: {e}"))?;
     let target = std::path::PathBuf::from(path);
-    let resolved = target.canonicalize().unwrap_or_else(|_| target.clone());
-    if !resolved.starts_with(&base) {
+    let resolved = match target.canonicalize() {
+        Ok(file) => file,
+        // A removed file has no canonical path. Resolve its existing parent
+        // instead so aliases like /var and /private/var compare consistently.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let parent = target.parent().ok_or("missing parent folder")?;
+            let name = target.file_name().ok_or("missing file name")?;
+            parent.canonicalize().map_err(|e| format!("cannot resolve parent: {e}"))?.join(name)
+        }
+        Err(e) => return Err(format!("cannot resolve {}: {e}", target.display())),
+    };
+    if resolved == base || !resolved.starts_with(&base) {
         return Err(format!(
             "refusing to delete {} — it is not in the Online library folder",
             target.display()
@@ -1438,6 +1448,16 @@ mod link_tests {
         let err = remove_saved(&inside, &keep.display().to_string());
         assert!(err.is_err(), "must not delete outside the Online folder");
         assert!(keep.exists(), "that file had to survive");
+
+        #[cfg(unix)]
+        {
+            let alias = dir.join("alias");
+            std::os::unix::fs::symlink(&inside, &alias).unwrap();
+            let missing = alias.join("Artist - Title.m4a");
+            assert!(remove_saved(&alias, missing.to_str().unwrap()).is_ok());
+            let outside = alias.join("../missing.m4a");
+            assert!(remove_saved(&alias, outside.to_str().unwrap()).is_err());
+        }
 
         // already gone → success, so a stale UI entry can still be dropped
         assert!(remove_saved(&inside, &mine.display().to_string()).is_ok());
