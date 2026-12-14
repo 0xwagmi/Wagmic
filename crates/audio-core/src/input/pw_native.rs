@@ -76,7 +76,7 @@ impl AudioInput for PipeWireInput {
         match ready_rx.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(anyhow!(e)),
-            Err(e) => return Err(anyhow!("pipewire input: start timeout: {e}")),
+            Err(e) => { let _ = tx.send(()); return Err(anyhow!("pipewire input: start timeout: {e}")); }
         }
 
         self.consumer = Some(consumer);
@@ -90,6 +90,7 @@ impl AudioInput for PipeWireInput {
             .consumer
             .as_mut()
             .ok_or_else(|| anyhow!("input not started"))?;
+        anyhow::ensure!(!consumer.is_abandoned(), "PipeWire input disconnected");
         let mut n = 0;
         while n < out.len() {
             match consumer.pop() {
@@ -154,12 +155,28 @@ fn run_input(
     };
     if !target.is_empty() {
         props.insert(*pw::keys::TARGET_OBJECT, target.as_str());
+        // Never silently reroute a named stream to another microphone or speaker.
+        props.insert("node.dont-fallback", "true");
+        props.insert("node.dont-reconnect", "true");
     }
 
     let stream = pw::stream::StreamBox::new(&core, "soundboard-in", props)?;
 
+    let notify = ready.clone();
+    let shutdown = mainloop.clone();
     let _listener = stream
         .add_local_listener_with_user_data(data)
+        .state_changed(move |_, _, _, state| {
+            use pw::stream::StreamState;
+            match state {
+                StreamState::Streaming => { let _ = notify.send(Ok(())); }
+                StreamState::Error(e) => {
+                    let _ = notify.send(Err(e));
+                    shutdown.quit();
+                }
+                _ => {}
+            }
+        })
         .process(|stream, data| {
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
@@ -242,7 +259,6 @@ fn run_input(
         move |_| ml.quit()
     });
 
-    let _ = ready.send(Ok(()));
     mainloop.run();
     Ok(())
 }

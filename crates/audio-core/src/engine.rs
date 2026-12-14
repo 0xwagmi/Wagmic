@@ -65,26 +65,19 @@ impl InputRing {
 
 struct InputSlot {
     input: Option<Box<dyn AudioInput>>,
+    last_data: std::time::Instant,
 }
 
-/// A replacement output handed to the writer thread.
-///
-/// Outputs are *owned* by the audio writer rather than shared behind a mutex:
-/// `push()` paces itself to realtime and blocks when the ring is full, so
-/// holding a lock across it would stall every other thread (that is exactly how
-/// the timeline scheduler used to freeze when the monitor was on).
-enum OutputSwap {
-    Mic(Box<dyn AudioOutput>),
-    Monitor(Option<Box<dyn AudioOutput>>),
-}
+mod lane;
+#[cfg(test)]
+mod device_tests;
+use lane::Lane;
 
 pub struct Engine {
     format: BusFormat,
     mixer: Arc<Mutex<Mixer>>,
-    /// Channel to the writer thread for swapping outputs.
-    outputs_tx: std::sync::mpsc::Sender<OutputSwap>,
-    /// Whether a monitor output is active (read without blocking).
-    monitor_on: Arc<AtomicBool>,
+    output: Arc<Lane>,
+    monitor: Arc<Lane>,
     sidetone: Arc<AtomicBool>,
     // Nonnegative float bits sort as unsigned integers. Hold short transients between UI reads.
     peaks: Arc<[AtomicU32; 2]>,
@@ -104,19 +97,15 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(format: BusFormat, mut mic: Box<dyn AudioOutput>) -> Arc<Self> {
-        if let Err(e) = mic.start() {
-            log::error!("[engine] mic output start failed: {e}");
-        }
-        let (outputs_tx, outputs_rx) = std::sync::mpsc::channel();
+    pub fn new(format: BusFormat, mic: Box<dyn AudioOutput>) -> Arc<Self> {
         let engine = Arc::new(Self {
             format,
             mixer: Arc::new(Mutex::new(Mixer::new(format.channels))),
-            outputs_tx,
-            monitor_on: Arc::new(AtomicBool::new(false)),
+            output: Arc::default(),
+            monitor: Arc::default(),
             sidetone: Arc::new(AtomicBool::new(false)),
             peaks: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
-            input: Arc::new(Mutex::new(InputSlot { input: None })),
+            input: Arc::new(Mutex::new(InputSlot { input: None, last_data: std::time::Instant::now() })),
             input_ring: Arc::new(Mutex::new(InputRing::new(format.channels as usize))),
             input_gain: Arc::new(AtomicU32::new(1.0f32.to_bits())),
             denoise: Arc::new(AtomicBool::new(false)),
@@ -128,7 +117,10 @@ impl Engine {
             reader: Mutex::new(None),
             timeline: Mutex::new(None),
         });
-        engine.clone().spawn_writer(mic, outputs_rx);
+        if let Err(e) = engine.set_output(mic) {
+            log::error!("[engine] mic output start failed: {e}");
+        }
+        engine.clone().spawn_writer();
         engine.clone().spawn_reader();
         engine
     }
@@ -137,11 +129,10 @@ impl Engine {
         self.format
     }
 
-    fn spawn_writer(
-        self: Arc<Self>,
-        mic: Box<dyn AudioOutput>,
-        outputs_rx: std::sync::mpsc::Receiver<OutputSwap>,
-    ) {
+    fn spawn_writer(self: Arc<Self>) {
+        let output = self.output.clone();
+        let monitor = self.monitor.clone();
+        let period = Duration::from_secs_f64(BLOCK_FRAMES as f64 / self.format.rate.max(1) as f64);
         let block = BLOCK_FRAMES * self.format.channels as usize;
         let mixer = self.mixer.clone();
         let ring = self.input_ring.clone();
@@ -153,30 +144,21 @@ impl Engine {
         let handle = thread::Builder::new()
             .name("audio-writer".into())
             .spawn(move || {
-                // Owned here: nothing else locks these, so a blocking push()
-                // can never stall another thread.
-                let mut mic_out = mic;
-                let mut mon_out: Option<Box<dyn AudioOutput>> = None;
+                let mut deadline = std::time::Instant::now();
                 let mut mic_buf = vec![0f32; block];
                 let mut mon_buf = vec![0f32; block];
                 while running.load(Ordering::Relaxed) {
-                    // Swap in outputs requested by set_output/set_monitor.
-                    while let Ok(swap) = outputs_rx.try_recv() {
-                        match swap {
-                            OutputSwap::Mic(o) => mic_out = o,
-                            OutputSwap::Monitor(o) => mon_out = o,
-                        }
-                    }
+                    let monitoring = monitor.active();
                     {
                         let mut mx = mixer.lock().unwrap();
-                        let mon_slice = if mon_out.is_some() {
+                        let mon_slice = if monitoring {
                             Some(mon_buf.as_mut_slice())
                         } else {
                             None
                         };
                         mx.render(&mut mic_buf, mon_slice);
                     }
-                    let hear_voice = mon_out.is_some() && sidetone.load(Ordering::Relaxed);
+                    let hear_voice = monitoring && sidetone.load(Ordering::Relaxed);
                     let g = f32::from_bits(gain.load(Ordering::Relaxed));
                     let voice_peak = ring.lock().unwrap().mix_into(
                         &mut mic_buf, g, hear_voice.then_some(mon_buf.as_mut_slice()),
@@ -189,12 +171,17 @@ impl Engine {
                     peaks[0].fetch_max(voice_peak.to_bits(), Ordering::Relaxed);
                     peaks[1].fetch_max(output_peak.to_bits(), Ordering::Relaxed);
 
-                    let mic_failed = mic_out.push(&mic_buf).is_err();
-                    if let Some(m) = mon_out.as_mut() {
-                        let _ = m.push(&mon_buf);
+                    output.submit(&mic_buf);
+                    if monitoring {
+                        monitor.submit(&mon_buf);
                     }
-                    if mic_failed {
-                        thread::sleep(Duration::from_millis(20));
+                    // Neither device is the master clock: keep mixing during a disconnect.
+                    deadline += period;
+                    let now = std::time::Instant::now();
+                    if deadline > now {
+                        thread::sleep(deadline - now);
+                    } else if now.duration_since(deadline) > period {
+                        deadline = now;
                     }
                 }
             })
@@ -207,6 +194,7 @@ impl Engine {
         let format_channels = self.format.channels as usize;
         let denoise_on = self.denoise.clone();
         let input = self.input.clone();
+        let sidetone = self.sidetone.clone();
         let ring = self.input_ring.clone();
         let running = self.running.clone();
 
@@ -219,15 +207,22 @@ impl Engine {
                 while running.load(Ordering::Relaxed) {
                     let n = {
                         let mut slot = input.lock().unwrap();
-                        match slot.input.as_mut() {
-                            Some(inp) => match inp.read(&mut buf) {
-                                Ok(n) => n,
-                                Err(e) => {
-                                    log::error!("[engine] input ended: {e}");
-                                    slot.input = None; // stop trying; avoids a spin
-                                    0
-                                }
-                            },
+                        let stale = slot.last_data.elapsed() > Duration::from_secs(3);
+                        match slot.input.as_mut().map(|i| i.read(&mut buf)) {
+                            Some(Ok(0)) if !stale => 0,
+                            Some(Ok(n)) if n > 0 => {
+                                slot.last_data = std::time::Instant::now();
+                                n
+                            }
+                            Some(result) => {
+                                log::warn!("[audio] microphone disconnected or stalled: {result:?}");
+                                let old = slot.input.take();
+                                sidetone.store(false, Ordering::Relaxed);
+                                ring.lock().unwrap().clear();
+                                drop(slot);
+                                drop(old);
+                                0
+                            }
                             None => 0,
                         }
                     };
@@ -245,33 +240,22 @@ impl Engine {
         *self.reader.lock().unwrap() = Some(handle);
     }
 
-    /// Swap the virtual-mic output. Starts the new one; the writer thread
-    /// installs it (and drops the old) on its next block.
-    pub fn set_output(&self, mut output: Box<dyn AudioOutput>) -> Result<()> {
-        output.start()?;
-        self.outputs_tx
-            .send(OutputSwap::Mic(output))
-            .map_err(|_| anyhow::anyhow!("audio writer stopped"))?;
-        Ok(())
+    pub fn set_output(&self, output: Box<dyn AudioOutput>) -> Result<()> {
+        self.output.replace(Some(output), BLOCK_FRAMES * self.format.channels as usize)
     }
 
-    /// Enable/replace (`Some`) or disable (`None`) the local monitor output.
-    pub fn set_monitor(&self, mut output: Option<Box<dyn AudioOutput>>) -> Result<()> {
-        if let Some(o) = output.as_mut() {
-            o.start()?;
-        }
-        let enabled = output.is_some();
-        self.outputs_tx
-            .send(OutputSwap::Monitor(output))
-            .map_err(|_| anyhow::anyhow!("audio writer stopped"))?;
+    pub fn output_active(&self) -> bool {
+        self.output.active()
+    }
+
+    pub fn set_monitor(&self, output: Option<Box<dyn AudioOutput>>) -> Result<()> {
+        self.monitor.replace(output, BLOCK_FRAMES * self.format.channels as usize)?;
         self.sidetone.store(false, Ordering::Relaxed);
-        self.monitor_on.store(enabled, Ordering::Relaxed);
         Ok(())
     }
 
-    /// Non-blocking: safe to call from the timeline scheduler.
     pub fn monitor_enabled(&self) -> bool {
-        self.monitor_on.load(Ordering::Relaxed)
+        self.monitor.active()
     }
 
     /// Enable/replace (`Some`) or disable (`None`) the live voice input.
@@ -281,6 +265,7 @@ impl Engine {
         }
         let old = {
             let mut slot = self.input.lock().unwrap();
+            slot.last_data = std::time::Instant::now();
             std::mem::replace(&mut slot.input, input)
         };
         if let Some(mut o) = old {

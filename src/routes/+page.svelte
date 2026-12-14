@@ -279,6 +279,72 @@
   let startup = "library";
   let retryMic = false;
   let retryMonitor = false;
+  let healthPending = false;
+  let deviceRevision = 0;
+  let recoveryAttempt = 0;
+  let retryAt = 0;
+  const delays = [2000, 5000, 15000];
+  $: disconnected = [!outputReady && "Call output", retryMic && "Microphone", retryMonitor && "Monitor"].filter(Boolean).join(", ");
+
+  function scheduleRecovery() {
+    recoveryAttempt = 0;
+    retryAt = Date.now() + delays[0];
+  }
+
+  // Never substitute another microphone. Retry only the chosen endpoints,
+  // leaving working streams alone. A manual switch supersedes a stale poll.
+  async function checkDevices() {
+    if (deviceBusy || healthPending || !inTauri) return;
+    healthPending = true;
+    const revision = deviceRevision;
+    try {
+      const health = await invoke<[boolean, boolean, boolean]>("audio_health");
+      if (!health || deviceBusy || revision !== deviceRevision) return;
+      const [output, input, monitor] = health;
+      const lost: string[] = [];
+      if (outputReady && !output) {
+        outputReady = false;
+        lost.push("Call output");
+      }
+      if (micMix && !input) {
+        micMix = sidetone = false;
+        retryMic = true;
+        lost.push("Microphone");
+      }
+      if (monitorOn && !monitor) {
+        monitorOn = sidetone = false;
+        retryMonitor = true;
+        lost.push("Monitor");
+      }
+      if (lost.length) {
+        scheduleRecovery();
+        flash(lost.join(", ") + " disconnected. Retrying…");
+        return;
+      }
+      if (!disconnected || recoveryAttempt >= delays.length || Date.now() < retryAt) return;
+      deviceBusy = true;
+      try {
+        await refreshDevices().catch(() => {});
+        if (!outputReady) await setTarget(target).catch(() => {});
+        if (retryMonitor) await setMonitor(true, monitorTarget).catch(() => {});
+        if (retryMic && micSource) await setMic(true, micSource).catch(() => {});
+        if (outputReady && !retryMonitor && !retryMic) {
+          flash("Audio reconnected");
+          recoveryAttempt = 0;
+        } else {
+          recoveryAttempt++;
+          retryAt = Date.now() + (delays[recoveryAttempt] ?? 0);
+          if (recoveryAttempt === delays.length) flash("Audio device unavailable. Reconnect in Settings.");
+        }
+      } finally {
+        deviceBusy = false;
+      }
+    } catch {
+      // A failed IPC read isn't evidence of a hardware disconnect.
+    } finally {
+      healthPending = false;
+    }
+  }
   let settingsPage = "General";
   let secretBusy = true;
   let secretError = "";
@@ -352,17 +418,10 @@
   async function reconnect() {
     await refreshDevices();
     const errors: string[] = [];
-    await setTarget(target).catch(() => { outputReady = false; errors.push("Output"); });
-    if (micMix || retryMic) await setMic(true, micSource || preferredSource()).catch(() => {
-      retryMic = true;
-      micMix = sidetone = false;
-      errors.push("Microphone");
-    });
-    if (monitorOn || retryMonitor) await setMonitor(true, monitorTarget).catch(() => {
-      retryMonitor = true;
-      monitorOn = sidetone = false;
-      errors.push("Monitor");
-    });
+    scheduleRecovery();
+    await setTarget(target).catch(() => errors.push("Output"));
+    if (micMix || retryMic) await setMic(true, micSource || preferredSource()).catch(() => errors.push("Microphone"));
+    if (monitorOn || retryMonitor) await setMonitor(true, monitorTarget).catch(() => errors.push("Monitor"));
     if (errors.length) flash(errors.join(", ") + " unavailable. Select another device.");
     else flash("Devices refreshed");
   }
@@ -373,8 +432,8 @@
         LS_PREFS,
         JSON.stringify({
           ...JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}"),
-          startup, target, monitorOn, monitorTarget, loop, masterGain, compactLibrary,
-          micMix, micSource, micGain, retrigger, theme, companion, denoise,
+          startup, target, monitorOn: monitorOn || retryMonitor, monitorTarget, loop, masterGain, compactLibrary,
+          micMix: micMix || retryMic, micSource, micGain, retrigger, theme, companion, denoise,
           lastfmUser, lastfmTag, discord,
         }),
       );
@@ -827,6 +886,7 @@
   }
 
   async function setTarget(next: string) {
+    deviceRevision++;
     if (sidetone && next && next === monitorTarget) throw new Error("Turn off Hear myself before routing to the monitor device.");
     await invoke("set_output_target", { target: next });
     target = next;
@@ -846,6 +906,7 @@
   }
 
   async function setMonitor(enabled: boolean, next: string) {
+    deviceRevision++;
     if (enabled && !monitorOn) chooseMonitor = true;
     const active = await invoke<boolean>("set_monitor", { enabled, target: next || null });
     if (active !== enabled) throw new Error("Monitor unavailable. Check your output device.");
@@ -857,6 +918,7 @@
   }
 
   async function setMic(enabled: boolean, source: string) {
+    deviceRevision++;
     if (enabled && !micMix) chooseMic = true;
     if (enabled && !source) throw new Error("No microphone available. Connect a microphone and refresh devices.");
     const active = await invoke<boolean>("set_input", { source: enabled ? source : null, gain: micGain });
@@ -969,6 +1031,8 @@
   }
 
   onMount(() => {
+    let disposed = false;
+    let healthTimer: ReturnType<typeof setInterval>;
     void (async () => {
     let restoreMonitor = false;
     let restoreMic = false;
@@ -1044,6 +1108,9 @@
     } finally {
       deviceBusy = false;
     }
+    if (disposed) return;
+    scheduleRecovery();
+    healthTimer = setInterval(checkDevices, 1000);
     poll = setInterval(pollVoices, 400);
     })();
     // Dropping files on the window opens the import panel with those files.
@@ -1063,6 +1130,8 @@
       }
     })();
     return () => {
+      disposed = true;
+      clearInterval(healthTimer);
       clearInterval(poll);
       unlisten?.();
     };
@@ -1145,7 +1214,7 @@
         />
       </label>
 
-      <button class="ghost" class:on={monitorOn} aria-pressed={monitorOn} disabled={deviceBusy} onclick={() => changeDevice(() => setMonitor(!monitorOn, monitorTarget))} title="Hear the mix yourself">
+      <button class="ghost" class:on={monitorOn} class:offline={retryMonitor} aria-pressed={monitorOn} disabled={deviceBusy} onclick={() => changeDevice(() => setMonitor(!monitorOn, monitorTarget))} title="Hear the mix yourself">
         <Headphones size={14} /> Monitor
       </button>
       {#if monitorOn || chooseMonitor}
@@ -1161,7 +1230,7 @@
         />
       {/if}
 
-      <button class="ghost" class:on={micMix} aria-pressed={micMix} disabled={deviceBusy} onclick={() => changeDevice(() => setMic(!micMix, micSource || preferredSource()))} title="Mix your microphone into the virtual mic (talk + play sounds at once)">
+      <button class="ghost" class:on={micMix} class:offline={retryMic} aria-pressed={micMix} disabled={deviceBusy} onclick={() => changeDevice(() => setMic(!micMix, micSource || preferredSource()))} title="Mix your microphone into the virtual mic (talk + play sounds at once)">
         <Mic size={14} /> Mic
       </button>
       {#if micMix || chooseMic}
@@ -1428,6 +1497,12 @@
         </button>
       </div>
       <div slot="audio">
+        {#if disconnected}
+          <div class="pref offline" role="status">{disconnected} · {deviceBusy ? "Connecting…" : recoveryAttempt < delays.length ? "Waiting to reconnect" : "Disconnected"}</div>
+        {/if}
+        {#if retryMonitor}
+          <button class="ghost" disabled={deviceBusy} onclick={() => changeDevice(() => setMonitor(false, monitorTarget))}>Keep monitor off</button>
+        {/if}
         <div class="pref">Call output
           <Select title="Call output" options={sinkOpts} value={outputReady ? target : ""} width="210px" onchange={v => changeDevice(() => setTarget(v))} />
         </div>
@@ -1442,6 +1517,11 @@
         </div>
       </div>
       <div slot="input">
+        {#if retryMic}
+          <div class="pref offline" role="status">Microphone disconnected
+            <button class="ghost" disabled={deviceBusy} onclick={() => changeDevice(() => setMic(false, micSource))}>Keep mic off</button>
+          </div>
+        {/if}
         <button class="pref" disabled={deviceBusy} role="switch" aria-checked={micMix}
           onclick={() => changeDevice(() => setMic(!micMix, micSource || preferredSource()))}>Mix microphone into call<i></i></button>
         <div class="pref">Input device
@@ -1553,6 +1633,7 @@
     justify-content:space-between; background:none; color:var(--text);
     padding:6px 0; border:none; font:inherit; font-size:13px;
   }
+  .pref.offline, button.ghost.offline { color: #efbd7d; }
   .pref + .pref { border-top:1px solid var(--border); }
   .pref input { margin-left:auto; width:min(38%,180px); accent-color:var(--accent); }
   .pref:disabled { opacity:.5; }

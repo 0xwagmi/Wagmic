@@ -81,10 +81,10 @@ impl AudioOutput for PipeWireOutput {
                 }
             })?;
 
-        match ready_rx.recv_timeout(Duration::from_millis(300)) {
+        match ready_rx.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(anyhow!(e)),
-            Err(_) => {} // not ready yet — it comes up on its own thread
+            Err(e) => { let _ = tx.send(()); return Err(anyhow!("PipeWire output startup failed: {e}")); }
         }
 
         self.producer = Some(producer);
@@ -99,7 +99,9 @@ impl AudioOutput for PipeWireOutput {
             .as_mut()
             .ok_or_else(|| anyhow!("output not started"))?;
         let mut rest = interleaved;
+        let started = std::time::Instant::now();
         while !rest.is_empty() {
+            anyhow::ensure!(!producer.is_abandoned() && started.elapsed() < Duration::from_secs(1), "Audio device stopped consuming samples");
             let free = producer.slots();
             if free == 0 {
                 // Ring full → the stream hasn't drained yet; wait (paces to realtime).
@@ -178,12 +180,28 @@ fn run_output(
     props.insert(*pw::keys::NODE_NAME, node_name);
     if !target.is_empty() {
         props.insert(*pw::keys::TARGET_OBJECT, target.as_str());
+        // Never silently reroute a named stream to another microphone or speaker.
+        props.insert("node.dont-fallback", "true");
+        props.insert("node.dont-reconnect", "true");
     }
 
     let stream = pw::stream::StreamBox::new(&core, "soundboard-out", props)?;
 
+    let notify = ready.clone();
+    let shutdown = mainloop.clone();
     let _listener = stream
         .add_local_listener_with_user_data(data)
+        .state_changed(move |_, _, _, state| {
+            use pw::stream::StreamState;
+            match state {
+                StreamState::Streaming => { let _ = notify.send(Ok(())); }
+                StreamState::Error(e) => {
+                    let _ = notify.send(Err(e));
+                    shutdown.quit();
+                }
+                _ => {}
+            }
+        })
         .process(|stream, data| {
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
@@ -278,7 +296,6 @@ fn run_output(
         move |_| ml.quit()
     });
 
-    let _ = ready.send(Ok(()));
     mainloop.run();
     Ok(())
 }

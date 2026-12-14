@@ -5,6 +5,7 @@
 //! PipeWire node via `pw-play --target <node>`.
 
 pub mod bus;
+mod device_format;
 pub mod decode;
 pub mod denoise;
 pub mod devices;

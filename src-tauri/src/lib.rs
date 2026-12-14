@@ -194,38 +194,48 @@ async fn remove_virtual_mic() -> Result<MicStatus, String> {
 
 /// Point the mix bus at a specific PipeWire node (`None` = default sink).
 #[tauri::command]
-fn set_output_target(state: tauri::State<'_, AppState>, target: Option<String>) -> Result<(), String> {
-    let fmt = state.engine.format();
-    let target = target.unwrap_or_default();
-    state
-        .engine
-        .set_output(make_output(target, fmt))
-        .map_err(|e| e.to_string())
+async fn set_output_target(state: tauri::State<'_, AppState>, target: Option<String>) -> Result<(), String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let fmt = engine.format();
+        let target = target.unwrap_or_default();
+        engine
+            .set_output(make_output(target, fmt))
+            .map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Enable/replace the local monitor output, or disable it.
 #[tauri::command]
-fn set_monitor(
+async fn set_monitor(
     state: tauri::State<'_, AppState>,
     enabled: bool,
     target: Option<String>,
 ) -> Result<bool, String> {
-    let fmt = state.engine.format();
-    let output = if enabled {
-        Some(make_output(target.unwrap_or_default(), fmt))
-    } else {
-        None
-    };
-    state
-        .engine
-        .set_monitor(output)
-        .map_err(|e| e.to_string())?;
-    Ok(state.engine.monitor_enabled())
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let fmt = engine.format();
+        let output = if enabled {
+            Some(make_output(target.unwrap_or_default(), fmt))
+        } else {
+            None
+        };
+        engine
+            .set_monitor(output)
+            .map_err(|e| e.to_string())?;
+        Ok(engine.monitor_enabled())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 fn set_sidetone(state: tauri::State<'_, AppState>, enabled: bool) -> bool {
     state.engine.set_sidetone(enabled)
+}
+
+#[tauri::command]
+fn audio_health(state: tauri::State<'_, AppState>) -> [bool; 3] {
+    let engine = &state.engine;
+    [engine.output_active(), engine.input_active(), engine.monitor_enabled()]
 }
 
 #[tauri::command]
@@ -244,20 +254,23 @@ fn monitor_status(state: tauri::State<'_, AppState>) -> bool {
 
 /// Point the live input at a PipeWire source (`None`/empty disables it).
 #[tauri::command]
-fn set_input(
+async fn set_input(
     state: tauri::State<'_, AppState>,
     source: Option<String>,
     gain: Option<f32>,
 ) -> Result<bool, String> {
-    let fmt = state.engine.format();
-    let input = source
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| make_input(s, fmt));
-    state.engine.set_input(input).map_err(|e| e.to_string())?;
-    if let Some(g) = gain {
-        state.engine.set_input_gain(g);
-    }
-    Ok(state.engine.input_active())
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let fmt = engine.format();
+        let input = source
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| make_input(s, fmt));
+        engine.set_input(input).map_err(|e| e.to_string())?;
+        if let Some(g) = gain {
+            engine.set_input_gain(g);
+        }
+        Ok(engine.input_active())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2122,6 +2135,7 @@ pub fn run() {
             monitor_status,
             set_sidetone,
             audio_peaks,
+            audio_health,
             set_input,
             set_input_gain,
             set_denoise,
