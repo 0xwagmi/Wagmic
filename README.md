@@ -65,6 +65,12 @@ release; `--appimage` uses the AppImage instead, which is what you want off Debi
 
 Windows: take `Wagmify_<version>_x64-setup.exe` from the releases page.
 
+macOS (experimental): open the universal DMG and drag Wagmify to Applications.
+Install [BlackHole 2ch](https://existential.audio/blackhole/) and select it
+as Wagmify's output and Discord's input. Allow microphone access to mix in
+your voice. This build is ad-hoc signed, not notarized by Apple, and may
+be blocked by Gatekeeper.
+
 From source, on any of the three:
 
 ```bash
@@ -130,7 +136,7 @@ npm run check              # svelte-check
 ```
 
 Releases are cut by CI from a tag, never by hand. Bumping the version, tagging and
-pushing `vX.Y.Z` builds Linux and Windows, runs the tests, checks that the tag
+pushing `vX.Y.Z` builds Linux, Windows and macOS, runs the tests, checks that the tag
 matches the app version, and attaches the installers plus `SHA256SUMS`. `0.x` tags
 are published as pre-releases.
 

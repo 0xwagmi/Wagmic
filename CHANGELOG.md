@@ -4,6 +4,32 @@ All notable changes to Wagmify are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0]
+
+### Added
+
+- Experimental universal macOS DMG for Apple Silicon and Intel Macs.
+- Arrange sounds on a multitrack waveform timeline. Drag, trim, duplicate,
+  fade, undo, mix tracks and export a stereo WAV.
+- Monitor your own microphone with **Hear myself** and see live mic and
+  outgoing audio levels.
+- Search settings, resize side panes and switch between grid and compact
+  library views.
+
+### Changed
+
+- Library and Online share a playback dock, with a separate mixer for effects.
+- Large folders load in batches and cover art loads near the viewport.
+- The desktop companion is now opt-in.
+
+### Fixed
+
+- Stop All cancels pending playback and stops looping timelines during silence.
+- A stalled monitor no longer blocks call audio. Disconnected devices retry
+  automatically, and failed device changes no longer appear enabled.
+- Saved folders are scanned at startup. Disabled microphone input no longer
+  polls continuously.
+
 ## [0.2.1]
 
 ### Added

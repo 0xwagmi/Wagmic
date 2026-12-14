@@ -89,6 +89,8 @@ jobs:
           prerelease: ${{ startsWith(inputs.tag || github.ref_name, 'v0.') || contains(inputs.tag || github.ref_name, '-') }}
           draft: ${{ inputs.draft || false }}
           releaseBody: |
+            [What's new in this version](https://github.com/${{ github.repository }}/blob/${{ inputs.tag || github.ref_name }}/CHANGELOG.md)
+
             Download the asset for your platform:
 
             | file | who it's for | install |
@@ -97,6 +99,7 @@ jobs:
             | `*.x86_64.rpm` | Fedora / RHEL / openSUSE | `sudo dnf install ./Wagmify-*.rpm` |
             | `*.AppImage` | anything else, no root | `chmod +x Wagmify_*.AppImage && ./Wagmify_*.AppImage` |
             | `*_x64-setup.exe` | Windows 10/11, x64 | run the installer, then install **VB-CABLE** |
+            | `*.dmg` | macOS, Apple Silicon and Intel | drag Wagmify to Applications |
 
             **Linux** — pick **Soundboard Mic** as your input device in Discord and
             turn off Noise Suppression / Echo Cancellation / AGC there. Needs
@@ -112,8 +115,10 @@ jobs:
 
             Verify downloads with `sha256sum -c SHA256SUMS`.
 
-            **Platforms** — Linux and Windows. macOS is implemented but has not run
-            on real hardware yet.
+            **macOS (experimental)** — install [BlackHole 2ch](https://existential.audio/blackhole/).
+            Select BlackHole 2ch as the Wagmify output and Discord input.
+            This build is ad-hoc signed, not Apple-notarized. Gatekeeper may
+            block it. Audio routing has not been validated on Mac hardware.
 
       - name: Collect artifacts for the run page
         uses: actions/upload-artifact@v4
@@ -182,23 +187,70 @@ jobs:
           path: target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
+  macos:
+    name: macOS (Apple Silicon + Intel)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+      - run: npm ci
+      - name: Check release and test native backend
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          test "$TAG" = "v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          npm run check
+          cargo test --workspace --locked --release --quiet
+      - name: Build universal disk image
+        run: npm run tauri -- build --target universal-apple-darwin --bundles app,dmg
+      - name: Verify both architectures, microphone permission and signature
+        run: |
+          app=target/universal-apple-darwin/release/bundle/macos/Wagmify.app
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$executable"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          hdiutil verify target/universal-apple-darwin/release/bundle/dmg/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wagmify-macos-${{ inputs.tag || github.ref_name }}
+          path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
   # One checksum file for every platform, assembled from the release itself, so
   # it cannot drift from what was actually published.
   checksums:
     name: Checksums
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wagmify-macos-${{ inputs.tag || github.ref_name }}
+          path: macos
       - env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
+          gh release upload "$tag" macos/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
           mkdir -p assets && cd assets
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --clobber
           # Plain file names: whoever downloaded these has them side by side, so a
           # path -- or awk, which splits on spaces -- breaks `sha256sum -c`.
           : > SHA256SUMS
-          for f in *.deb *.rpm *.AppImage *.exe *.msi; do
+          for f in *.deb *.rpm *.AppImage *.exe *.msi *.dmg; do
             [ -f "$f" ] && printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f" >> SHA256SUMS
           done
           cat SHA256SUMS
