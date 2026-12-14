@@ -84,21 +84,19 @@ impl StreamVoice {
             // silence, and `eof` stays false, so the mixer keeps the voice alive
             return 0;
         }
-        let gen = self.control.generation.load(Ordering::Relaxed);
-        if self.control.applied.load(Ordering::Relaxed) != gen {
-            while self.consumer.pop().is_ok() {} // discard stale audio during seek
+        let gen = self.control.generation.load(Ordering::Acquire);
+        if self.control.applied.load(Ordering::Acquire) != gen {
+            // Snapshot once: never chase a refilling producer on the mixer thread.
+            // A newly published generation may already own these samples.
+            let stale = self.consumer.slots();
+            if stale > 0 && self.control.applied.load(Ordering::Acquire) != gen {
+                if let Ok(chunk) = self.consumer.read_chunk(stale) {
+                    chunk.commit_all();
+                }
+            }
             return 0;
         }
-        let mut n = 0;
-        while n < out.len() {
-            match self.consumer.pop() {
-                Ok(s) => {
-                    out[n] = s;
-                    n += 1;
-                }
-                Err(_) => break,
-            }
-        }
+        let n = self.consumer.pop_partial_slice(out).0.len();
         if n > 0 {
             self.control
                 .played
@@ -150,7 +148,7 @@ impl StreamVoice {
 
     pub fn request_seek(&self, frame: u64) {
         self.control.seek.store(frame as i64, Ordering::Relaxed);
-        self.control.generation.fetch_add(1, Ordering::Relaxed);
+        self.control.generation.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -293,7 +291,8 @@ pub(crate) fn segment(
 
 fn decode_loop(mut decoder: StreamDecoder, mut producer: Producer<f32>, ctl: Arc<StreamControl>) {
     let mut chunk: Vec<f32> = Vec::with_capacity(8192);
-    let mut last_gen = ctl.generation.load(Ordering::Relaxed);
+    // A seek can arrive before this worker gets its first time slice.
+    let mut last_gen = ctl.applied.load(Ordering::Acquire);
 
     loop {
         if ctl.stop.load(Ordering::Relaxed) {
@@ -306,8 +305,13 @@ fn decode_loop(mut decoder: StreamDecoder, mut producer: Producer<f32>, ctl: Arc
         }
 
         // Apply a pending seek before producing more audio.
-        let gen = ctl.generation.load(Ordering::Relaxed);
+        let gen = ctl.generation.load(Ordering::Acquire);
         if gen != last_gen {
+            // Only publish the new position after the mixer discards old PCM.
+            if producer.slots() != producer.buffer().capacity() {
+                thread::sleep(Duration::from_millis(2));
+                continue;
+            }
             let target = ctl.seek.load(Ordering::Relaxed).max(0) as u64;
             if decoder.seek(target).is_err() {
                 // seek unsupported → restart from the top as a fallback
@@ -315,7 +319,7 @@ fn decode_loop(mut decoder: StreamDecoder, mut producer: Producer<f32>, ctl: Arc
             }
             ctl.played.store(target, Ordering::Relaxed);
             last_gen = gen;
-            ctl.applied.store(gen, Ordering::Relaxed);
+            ctl.applied.store(gen, Ordering::Release);
         }
 
         chunk.clear();
@@ -334,6 +338,9 @@ fn decode_loop(mut decoder: StreamDecoder, mut producer: Producer<f32>, ctl: Arc
                 while i < chunk.len() {
                     if ctl.stop.load(Ordering::Relaxed) {
                         return;
+                    }
+                    if ctl.generation.load(Ordering::Acquire) != last_gen {
+                        break;
                     }
                     let free = producer.slots();
                     if free == 0 {
@@ -382,6 +389,30 @@ pub(crate) mod tests {
             out.extend_from_slice(&v.to_le_bytes());
         }
         std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn immediate_and_buffered_seeks_resume_at_the_requested_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seek.wav");
+        wav(&path, 48_000 * 8);
+        let mut voice = spawn(path, BusFormat { rate: 48_000, channels: 1 }, true).unwrap();
+        for target in [48_000, 96_000, 12_000] {
+            voice.request_seek(target);
+            let until = std::time::Instant::now() + Duration::from_secs(2);
+            let mut buf = [0.; 512];
+            loop {
+                let n = voice.read(&mut buf);
+                if n > 0 {
+                    assert_eq!(voice.played_frames(), target + n as u64);
+                    assert!(buf[..n].iter().any(|x| x.abs() > 0.01));
+                    break;
+                }
+                assert!(std::time::Instant::now() < until, "seek stalled at {target}");
+                thread::sleep(Duration::from_millis(2));
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
     }
 
     #[test]
