@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PaneDivider from "$lib/PaneDivider.svelte";
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { Play, Pause, Square, Repeat, Plus, X, Music, Search, SkipBack, Trash2 } from "$lib/icons";
@@ -464,6 +465,7 @@
       {:else}<p>{search ? "No matching sounds" : "Add sounds to your library first."}</p>{/each}
     </div>
   </aside>
+  <PaneDivider pane="Timeline" min={150} offset={24} />
   <section>
     <div class="transport">
       <button title="Return to start" onclick={rewind}><SkipBack size={15}/></button>
@@ -573,14 +575,17 @@
 </div>
 
 <style>
-  .timeline { padding:12px 16px; display:flex; flex:1; min-height:0; min-width:0; gap:16px; font-size:12px; color:#eeeef4; user-select:none; }
+  .timeline {
+    position:relative;
+    --pane-size: clamp(150px, var(--pane-width, clamp(150px,19vw,250px)), 48vw);
+    padding:12px 16px; display:flex; flex:1; min-height:0; min-width:0; gap:16px; font-size:12px; color:#eeeef4; user-select:none; }
   button,input { font:inherit; color:inherit; background:none; border:0; min-width:0; padding:0; margin:0; box-shadow:none; }
   button { display:flex; align-items:center; justify-content:center; border-radius:8px; cursor:pointer; height:30px; min-width:30px; }
   button:hover:not(:disabled) { background-color:#ffffff10; }
   button:disabled { opacity:.34; cursor:default; }
   button[aria-pressed=true] { color:#c4afff; background:#ae89ff21; }
   aside,section { display:flex; flex-direction:column; min-width:0; min-height:0; }
-  aside { width:clamp(150px,19vw,250px); gap:10px; }
+  aside { flex:none; width:var(--pane-size); gap:10px; }
   h3 { font-size:15px; margin:2px 0; }
   label,.source,.name,.caption,footer,.clip-menu button { display:flex; align-items:center; gap:8px; }
   label { color:#97979f; background:#ffffff09; border:1px solid #ffffff12; border-radius:10px; padding:0 9px; min-height:32px; }

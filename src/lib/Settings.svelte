@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PaneDivider from "$lib/PaneDivider.svelte";
   import { Check, Eye, EyeOff } from "$lib/icons";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { invoke } from "@tauri-apps/api/core";
@@ -167,6 +168,7 @@
       </button>
     {/each}
   </nav>
+  <PaneDivider pane="Settings" min={158} max={340} />
   <div class="pane" bind:this={pane}>
    <div class="inner">
     {#if current}
@@ -502,7 +504,10 @@
   }
 
   .settings {
-    display:grid; grid-template-columns:clamp(184px,20vw,228px) 1fr;
+    position:relative;
+    --pane-default:clamp(184px,20vw,228px);
+    --pane-size:clamp(158px, var(--pane-width, var(--pane-default)), 48vw);
+    display:grid; grid-template-columns:var(--pane-size) minmax(0,1fr);
     flex:1; min-height:0; overflow:hidden; color:var(--text);
   }
   nav { overflow:auto; padding:23px 12px; border-right:1px solid var(--border); background:#ffffff03; }
@@ -542,7 +547,7 @@
   .problem { color:var(--warn,#f5b86b); }
   .actions { display:flex; gap:12px; align-items:center; margin-top:14px; font-size:12px; }
   @media (max-width:680px) {
-    .settings { grid-template-columns:158px 1fr; }
+    .settings { --pane-default:158px; }
     nav { padding:18px 6px; }
     .pane { padding:18px 10px; }
     section { padding:12px; }

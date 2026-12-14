@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PaneDivider from "$lib/PaneDivider.svelte";
   import { onMount, onDestroy } from "svelte";
 
   import CatMark from "./CatMark.svelte";
@@ -911,6 +912,7 @@ onDestroy(() => {
       {/each}
     </div>
     </aside>
+    <PaneDivider pane="Online" offset={30} />
 
 
   <!-- ---------------- tracks ---------------- -->
@@ -1269,7 +1271,9 @@ onDestroy(() => {
   .online {
     overflow: hidden;
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
+    position: relative;
+    --pane-size: clamp(160px, var(--pane-width, 220px), 48vw);
+    grid-template-columns: var(--pane-size) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     gap: 20px;
     height: 100%;

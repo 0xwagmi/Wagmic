@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PaneDivider from "$lib/PaneDivider.svelte";
   import AudioSetup from "$lib/AudioSetup.svelte";
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
@@ -1249,6 +1250,7 @@
         </div>
       {/each}
     </aside>
+    <PaneDivider pane="Folders" />
 
     <section class="content" bind:this={libraryPane} class:compact={compactLibrary}>
       <div class="content-head">
@@ -1679,13 +1681,17 @@
   button.sm { padding: 3px 9px; font-size: 11.5px; border-radius: 7px; display: inline-flex; align-items: center; gap: 5px; }
   button.x { background: none; color: var(--muted); padding: 0 4px; }
 
-  .layout { flex: 1; display: flex; min-height: 0; }
+  .layout {
+    position: relative; flex: 1; display: flex; min-height: 0;
+    --pane-size: clamp(160px, var(--pane-width, 222px), 48vw);
+  }
   .sidebar {
-    width: 222px; flex: none; overflow-y: auto;
+    width: var(--pane-size); box-sizing: border-box; flex: none; overflow-y: auto;
     padding: 16px 0; background: var(--bg);
     border-right: 1px solid var(--line);
   }
   .side-head {
+    flex-wrap: wrap; row-gap: 8px;
     display: flex; justify-content: space-between; align-items: center;
     padding: 4px 12px 10px; font-size: 11px; letter-spacing: .08em;
     text-transform: uppercase; color: var(--muted);
