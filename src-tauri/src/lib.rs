@@ -1124,11 +1124,16 @@ fn presence_set(
     crate::presence::connected()
 }
 
-/// Is there a newer release? `None` covers both "you are current" and "could not
-/// ask", because neither should interrupt anyone.
+/// Only a successful check can report that the installed version is current.
 #[tauri::command]
-async fn update_check() -> Option<crate::update::Update> {
-    tauri::async_runtime::spawn_blocking(crate::update::check).await.ok().flatten()
+async fn update_check() -> Result<Option<crate::update::Update>, String> {
+    tauri::async_runtime::spawn_blocking(crate::update::check).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn update_download(app: tauri::AppHandle, version: String, name: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::update::download(app, &version, &name))
+        .await.map_err(|e| e.to_string())?
 }
 
 /// Whether the Discord socket is up, so Settings can say why nothing shows yet.
@@ -2173,6 +2178,7 @@ pub fn run() {
             save_online,
             unsave_online,
             update_check,
+            update_download,
             presence_set,
             pending_pad,
             platform,

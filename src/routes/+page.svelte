@@ -87,7 +87,8 @@
   const inTauri = "__TAURI_INTERNALS__" in (window as unknown as object);
 
   // "A new version is out", asked once per launch and shown once per release.
-  let update: { version: string; url: string; notes: string } | null = null;
+  type Release = { version: string; url: string; notes: string[]; installers: string[] };
+  let update: Release | null = null;
 
   // Discord presence: a toggle, plus the last thing we sent so we only talk to
   // Discord when the story actually changes.
@@ -223,7 +224,7 @@
   onMount(() => {
     if (!inTauri) return;
     // a slow, quiet check; failures mean nothing and show nothing
-    void invoke<{ version: string; url: string; notes: string } | null>("update_check")
+    void invoke<Release | null>("update_check")
       .then((u) => {
         if (!u || !u.version) return;
         const skipped = JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}").updateSkipped;
@@ -1529,7 +1530,7 @@
       bind:page={settingsPage} {processing} {secretBusy} {secretError}
       onPads={() => (view = "pads")}
       onUpdate={async () => {
-        const result = await invoke<typeof update>("update_check");
+        const result = await invoke<Release | null>("update_check");
         if (result) update = result;
         else flash("No newer release found");
       }}
@@ -1617,9 +1618,14 @@
       version={update.version}
       notes={update.notes}
       url={update.url}
-      onLater={() => {
-        const prefs = JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}");
-        localStorage.setItem(LS_PREFS, JSON.stringify({ ...prefs, updateSkipped: update?.version }));
+      installers={update.installers}
+      onClose={(skip) => {
+        if (skip) {
+          try {
+            const prefs = JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}");
+            localStorage.setItem(LS_PREFS, JSON.stringify({ ...prefs, updateSkipped: update?.version }));
+          } catch { flash("Could not save your update preference."); }
+        }
         update = null;
       }}
     />

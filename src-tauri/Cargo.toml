@@ -25,6 +25,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-log = "2"
+tempfile = "3"
+sha2 = "0.10"
 log = "0.4"
 # Rich Presence over the local Discord IPC socket (no network, no bot token)
 discord-rich-presence = "0.2"
