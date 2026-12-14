@@ -3,7 +3,8 @@
 //! The audio engine lives in the `audio-core` crate; this file is the IPC layer
 //! the frontend talks to. See docs/ARCHITECTURE.md §5 for the contract.
 
-use std::collections::HashMap;
+mod art_cache;
+use art_cache::ArtCache;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +28,7 @@ use audio_core::virtualmic::{self, VirtualMic as MicStatus};
 struct AppState {
     engine: Arc<Engine>,
     /// Cover-art data-URL cache, keyed by absolute path.
-    art_cache: Arc<Mutex<HashMap<String, Option<String>>>>,
+    art_cache: Arc<Mutex<ArtCache>>,
 }
 
 /// The virtual-mic output. Native PipeWire by default on Linux; set
@@ -2120,7 +2121,7 @@ pub fn run() {
             let engine = Engine::new(fmt, make_output(target, fmt));
             app.manage(AppState {
                 engine,
-                art_cache: Arc::new(Mutex::new(HashMap::new())),
+                art_cache: Arc::new(Mutex::new(ArtCache::default())),
             });
             Ok(())
         })

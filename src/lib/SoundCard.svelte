@@ -1,6 +1,23 @@
-<script lang="ts">
-  import { onMount } from "svelte";
+<script module lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+
+  // A folder may contain thousands of files. Share one observer and limit
+  // simultaneous disk probes, including during rapid scrolling/filtering.
+  const visible = new Map<Element, (near: boolean) => void>();
+  const waiting = new Set<() => Promise<void>>();
+  let observer: IntersectionObserver | undefined;
+  let running = 0;
+  function drain() {
+    while (running < 4 && waiting.size) {
+      const job = waiting.values().next().value!;
+      waiting.delete(job);
+      running++;
+      void job().finally(() => { running--; drain(); });
+    }
+  }
+</script>
+
+<script lang="ts">
   import { Headphones, ListMusic, Music } from "$lib/icons";
 
   type Sound = {
@@ -23,20 +40,62 @@
 
   let cover: string | null = null;
 
-  onMount(async () => {
-    if (!s.has_cover) return;
-    try {
-      cover = await invoke<string | null>("artwork", { path: s.path });
-    } catch {
-      /* ignore a missing/broken picture */
+  function artwork(node: HTMLElement, initial: string | null) {
+    let path = initial;
+    let active = false;
+    let version = 0;
+    let loading = false;
+    async function load() {
+      const request = version;
+      loading = true;
+      try {
+        const url = await invoke<string | null>("artwork", { path });
+        if (active && request === version) cover = url;
+      } catch {
+        // Leave the music glyph on corrupt or missing art.
+      } finally {
+        if (request === version) loading = false;
+      }
     }
-  });
+    function toggle(near: boolean) {
+      active = near;
+      if (near && path && !loading && !cover) {
+        waiting.add(load);
+        drain();
+      } else if (!near) {
+        waiting.delete(load);
+        cover = null;
+      }
+    }
+    observer ??= new IntersectionObserver(entries => {
+      for (const entry of entries) visible.get(entry.target)?.(entry.isIntersecting);
+    }, { rootMargin: "240px" });
+    visible.set(node, toggle);
+    observer.observe(node);
+    return {
+      update(next: string | null) {
+        if (path === next) return;
+        version++;
+        waiting.delete(load);
+        path = next;
+        cover = null;
+        loading = false;
+        toggle(active);
+      },
+      destroy() {
+        toggle(false);
+        visible.delete(node);
+        observer?.unobserve(node);
+      },
+    };
+  }
 
   $: label = s.title ?? s.name;
 </script>
 
 <div
   class="card"
+  use:artwork={s.has_cover ? s.path : null}
   role="button"
   tabindex="0"
   title="Play into the call"

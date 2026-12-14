@@ -3,6 +3,41 @@
 Run from the repository root. The automated tests use synthetic signals only.
 They don't open a microphone, use the system default output or join a call.
 
+## Release preflight
+
+From a clean checkout with the release toolchain, run:
+
+```sh
+npm ci
+npm run check
+npm run build
+cargo test --workspace --locked --release
+```
+
+The npm check also compares the Tauri version with both npm manifests and
+the wagmify and audio-core Cargo packages. It does not bump a version.
+Use the same commit for the soak, platform installers and hardware checks.
+A passing frontend build alone is not an installer test.
+
+### Startup and idle smoke test
+
+1. Use a disposable profile. Leave mic and monitor off; add a folder of
+   500+ tagged files with covers. Restart without changing the folder.
+   Expect sounds to appear automatically, even if device detection fails.
+2. At 1100×700 in grid mode, check the initial DOM under the library pane:
+   expect 60 cards, not 500. Larger screens may request additional pages.
+   Only visible and nearby cards should request art. Scroll to the end and
+   search for the last title; clear search, then try compact mode.
+3. With playback stopped, let meter history drain for two seconds. Over
+   three foreground seconds, expect about 8–9 audio_peaks requests, not 50.
+   Start a long sound; the meter should update about every 60 ms. Hide and
+   restore the window to verify it resumes. On Linux, inspect the audio-input
+   thread in /proc/<pid>/task with no input: voluntary context switches
+   should stay flat. The output clock intentionally keeps running.
+4. Record the OS, commit, build profile, library size, time to first usable
+   controls and steady idle CPU/RSS. Compare like-for-like on the same
+   hardware; a mocked webview is not a native startup benchmark.
+
 ## Automated gate
 
 ```sh

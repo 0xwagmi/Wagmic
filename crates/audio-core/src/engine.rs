@@ -166,8 +166,7 @@ impl Engine {
                     if hear_voice {
                         mixer::soft_limit(&mut mon_buf);
                     }
-                    mixer::soft_limit(&mut mic_buf);
-                    let output_peak = mic_buf.iter().fold(0.0_f32, |p, x| p.max(x.abs()));
+                    let output_peak = mixer::limit_and_peak(&mut mic_buf);
                     peaks[0].fetch_max(voice_peak.to_bits(), Ordering::Relaxed);
                     peaks[1].fetch_max(output_peak.to_bits(), Ordering::Relaxed);
 
@@ -203,7 +202,7 @@ impl Engine {
             .spawn(move || {
                 let mut buf = vec![0f32; block];
                 let channels = format_channels;
-                let mut den = crate::denoise::Denoiser::new();
+                let mut den: Option<crate::denoise::Denoiser> = None;
                 while running.load(Ordering::Relaxed) {
                     let n = {
                         let mut slot = input.lock().unwrap();
@@ -223,12 +222,20 @@ impl Engine {
                                 drop(old);
                                 0
                             }
-                            None => 0,
+                            None => {
+                                drop(slot);
+                                den = None;
+                                // set_input and shutdown both leave a wake token,
+                                // including when they race this transition.
+                                thread::park();
+                                continue;
+                            }
                         }
                     };
                     if n > 0 {
                         if denoise_on.load(Ordering::Relaxed) {
-                            den.process(&mut buf[..n], channels);
+                            den.get_or_insert_with(crate::denoise::Denoiser::new)
+                                .process(&mut buf[..n], channels);
                         }
                         ring.lock().unwrap().push(&buf[..n]);
                     } else {
@@ -268,6 +275,9 @@ impl Engine {
             slot.last_data = std::time::Instant::now();
             std::mem::replace(&mut slot.input, input)
         };
+        if let Some(reader) = self.reader.lock().unwrap().as_ref() {
+            reader.thread().unpark();
+        }
         if let Some(mut o) = old {
             o.stop();
         }
@@ -448,6 +458,7 @@ impl Drop for Engine {
             let _ = h.join();
         }
         if let Some(h) = self.reader.lock().unwrap().take() {
+            h.thread().unpark();
             let _ = h.join();
         }
     }

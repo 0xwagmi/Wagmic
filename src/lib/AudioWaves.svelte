@@ -3,6 +3,9 @@
   import { invoke } from "@tauri-apps/api/core";
 
   export let voice: boolean;
+  export let playing: boolean;
+  let wake: (() => void) | undefined;
+  $: if (voice || playing) wake?.();
   const empty = () => Array<number>(22).fill(0);
   let input = empty();
   let output = empty();
@@ -24,7 +27,9 @@
         if (ended) return;
         if (voice && (mic || input.some(Boolean))) input = append(input, mic);
         if (mix || output.some(Boolean)) output = append(output, mix);
-        timer = setTimeout(sample, 60);
+        // Keep polling slowly for sounds started outside the player.
+        const live = voice || playing || output.some(Boolean);
+        timer = setTimeout(sample, live ? 60 : 350);
       } catch {
         if (!ended) timer = setTimeout(sample, 1000);
       } finally {
@@ -36,6 +41,7 @@
       if (!document.hidden) void sample();
     }
     document.addEventListener("visibilitychange", resume);
+    wake = resume;
     void sample();
     return () => {
       ended = true;

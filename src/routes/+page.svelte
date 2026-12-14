@@ -144,6 +144,22 @@
   let search = "";
   let searchInput: HTMLInputElement;
   let libraryPane: HTMLElement;
+  const pageSize = 60;
+  let cardLimit = pageSize;
+  $: resetPage(selected, query);
+  function resetPage(_folder: Folder | null, _query: string) {
+    cardLimit = pageSize;
+    if (libraryPane) libraryPane.scrollTop = 0;
+  }
+  function loadMore(node: HTMLElement) {
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting) && node.isConnected) {
+        cardLimit += pageSize;
+      }
+    }, { root: libraryPane, rootMargin: "320px" });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
   let compactLibrary = false;
 
   function openFolder(folder: Folder | null) {
@@ -529,15 +545,39 @@
     return (ee ?? sourceList[0])?.name ?? "";
   }
 
+  let scanId = 0;
+  let restoringLibrary = inTauri;
+  async function restoreLibrary() {
+    try {
+      if (!roots.length) {
+        const defaults = await invoke<string[]>("default_roots");
+        if (scanId || roots.length) return;
+        roots = defaults;
+        localStorage.setItem(LS_ROOTS, JSON.stringify(roots));
+      }
+      if (roots.length) await refreshLibrary(false);
+    } catch (e) {
+      flash("Could not load library: " + String(e));
+    } finally {
+      restoringLibrary = false;
+    }
+  }
+
   async function refreshLibrary(keepSelection = true) {
+    const scan = ++scanId;
+    const next = await invoke<Folder[]>("library_scan", { roots });
+    if (scan !== scanId) return;
     const prev = selected?.path;
-    folders = await invoke<Folder[]>("library_scan", { roots });
+    folders = next;
     selected = (keepSelection && prev && findFolder(folders, prev)) || folders[0] || null;
   }
 
   async function refreshDevices() {
-    mic = await invoke<MicStatus>("virtual_mic_status");
-    const d = await invoke<{ outputs: Device[]; inputs: Device[]; nodes: Node[] }>("list_devices");
+    const [status, d] = await Promise.all([
+      invoke<MicStatus>("virtual_mic_status"),
+      invoke<{ outputs: Device[]; inputs: Device[]; nodes: Node[] }>("list_devices"),
+    ]);
+    mic = status;
     nodes = d.nodes;
     outputs = d.outputs;
     inputs = d.inputs;
@@ -1013,7 +1053,7 @@
     try {
       const active = await invoke<Voice[]>("active_voices");
       if (request !== pollRequest || expectedMusic !== musicId) return;
-      voices = active;
+      if (active.length || voices.length) voices = active;
     } catch {
       return;
     }
@@ -1074,6 +1114,7 @@
         /* ignore */
       }
     }
+    if (inTauri) void restoreLibrary();
     void loadCredentials(legacy);
     if (denoise) {
       try {
@@ -1090,8 +1131,6 @@
     } catch {
       /* engine not ready yet; the slider will push it */
     }
-    if (!roots.length) roots = await invoke<string[]>("default_roots");
-    localStorage.setItem(LS_ROOTS, JSON.stringify(roots));
     try {
       await refreshDevices();
       await setTarget(target).catch(() => { outputReady = false; });
@@ -1157,11 +1196,9 @@
     ...sourceList.map((s) => ({ value: s.name, label: s.label })),
   ];
   $: applyThemeToDom(theme);
-  $: searchHits = search.trim()
-    ? allSounds(folders).filter((s) => {
-        const q = search.trim().toLowerCase();
-        return s.name.toLowerCase().includes(q) || s.ext.includes(q);
-      })
+  $: query = search.trim().toLowerCase();
+  $: searchHits = query
+    ? allLibSounds.filter((s) => s.name.toLowerCase().includes(query) || s.ext.includes(query))
     : [];
 </script>
 
@@ -1266,7 +1303,7 @@
           Hear myself
         </button>
       {/if}
-      {#if inTauri}<AudioWaves voice={micMix} />{/if}
+      {#if inTauri}<AudioWaves voice={micMix} playing={timelinePlaying || voices.length > 0} />{/if}
 
       <label class="seg" title="Master volume — all soundboard sounds">
         <Volume2 size={15} />
@@ -1401,10 +1438,15 @@
           </div>
         {/if}
         <div class="grid">
-          {#each searchHits as s (s.id)}
+          {#each searchHits.slice(0, cardLimit) as s (s.id)}
             <SoundCard {s} {play} {preview} {fmtDur} player={playAsTrack} />
           {/each}
         </div>
+        {#if searchHits.length > cardLimit}
+          {#key cardLimit}
+            <button class="ghost" use:loadMore onclick={() => cardLimit += pageSize}>Show more sounds</button>
+          {/key}
+        {/if}
       {:else if selected}
         {#if selected.children.length}
           <h3>Folders</h3>
@@ -1426,10 +1468,17 @@
           </div>
         {/if}
         <div class="grid">
-          {#each selected.sounds as s (s.id)}
+          {#each selected.sounds.slice(0, cardLimit) as s (s.id)}
             <SoundCard {s} {play} {preview} {fmtDur} player={playAsTrack} />
           {/each}
         </div>
+        {#if selected.sounds.length > cardLimit}
+          {#key cardLimit}
+            <button class="ghost" use:loadMore onclick={() => cardLimit += pageSize}>Show more sounds</button>
+          {/key}
+        {/if}
+      {:else if restoringLibrary}
+        <div class="empty-state" role="status">Loading library…</div>
       {:else}
         <div class="empty-state">
           <div class="art">{@html catSvg}</div>

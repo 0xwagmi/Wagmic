@@ -286,6 +286,9 @@ impl Mixer {
             m.fill(0.0);
         }
 
+        if self.voices.is_empty() {
+            return 0.0;
+        }
         let mut scratch = std::mem::take(&mut self.scratch);
         if scratch.len() < mic.len() {
             scratch.resize(mic.len(), 0.0);
@@ -376,17 +379,22 @@ impl Mixer {
             }
         }
 
-        soft_limit(mic);
+        let peak = limit_and_peak(mic);
         if let Some(m) = monitor.as_deref_mut() {
             soft_limit(m);
         }
-        mic.iter().fold(0f32, |p, s| p.max(s.abs())).min(1.0)
+        peak.min(1.0)
     }
 }
 
 /// Soft limiter above ~0.99: transparent at low level, asymptotes to 1.0.
 pub fn soft_limit(buf: &mut [f32]) {
-    if buf.iter().fold(0f32, |m, s| m.max(s.abs())) > 0.99 {
+    limit_and_peak(buf);
+}
+
+pub(crate) fn limit_and_peak(buf: &mut [f32]) -> f32 {
+    let peak = buf.iter().fold(0f32, |m, s| m.max(s.abs()));
+    if peak > 0.99 {
         for s in buf.iter_mut() {
             let a = s.abs();
             if a > 0.99 {
@@ -394,7 +402,11 @@ pub fn soft_limit(buf: &mut [f32]) {
                 *s = s.signum() * (0.99 + 0.01 * (over / (over + 0.5)));
             }
         }
+        // The positive branch is monotonic, so the peak needs no second scan.
+        let over = peak - 0.99;
+        return 0.99 + 0.01 * (over / (over + 0.5));
     }
+    peak
 }
 
 #[cfg(test)]
@@ -408,6 +420,15 @@ mod tests {
         let mut mon = vec![0f32; 8];
         m.render(&mut mic, Some(&mut mon));
         (mic[0], mon[0])
+    }
+
+    #[test]
+    fn meter_matches_post_limiter_samples() {
+        for mut block in [[0.0, 0.0], [-0.8, 0.4], [-1.5, 1.0], [0.99, 5.0]] {
+            let peak = limit_and_peak(&mut block);
+            assert_eq!(peak, block[0].abs().max(block[1].abs()));
+            assert!(peak <= 1.0);
+        }
     }
 
     #[test]
