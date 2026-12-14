@@ -10,6 +10,10 @@ on:
       tag:
         description: "Tag to build (must already exist, e.g. v0.1.4)"
         required: true
+      mac_only:
+        description: "Add a macOS DMG to an existing release without rebuilding Linux or Windows"
+        type: boolean
+        default: false
       draft:
         description: "Create the release as a draft"
         type: boolean
@@ -25,6 +29,7 @@ permissions:
 
 jobs:
   linux:
+    if: ${{ !inputs.mac_only }}
     name: Linux (x86_64)
     # 24.04, not the oldest Ubuntu: audio-core links pipewire-rs with the v1_0_0
     # feature, and libspa-sys needs headers only PipeWire 1.0 provides
@@ -131,6 +136,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: ${{ !inputs.mac_only }}
     name: Windows (x86_64)
     # Native build: cross-compiling from Linux needs the mingw toolchain, and the
     # Windows audio path (cpal) is only ever exercised for real on Windows.
@@ -212,7 +218,10 @@ jobs:
         run: |
           test "$TAG" = "v$(node -p "require('./src-tauri/tauri.conf.json').version")"
           npm run check
-          cargo test --workspace --locked --release --quiet
+          # Older tags compare missing files against a canonical library path.
+          # Use a physical temp path (/var is a symlink on macOS).
+          physical_tmp="$(cd "$RUNNER_TEMP" && pwd -P)"
+          TMPDIR="$physical_tmp" cargo test --workspace --locked --release --quiet
       - name: Build universal disk image
         run: npm run tauri -- build --target universal-apple-darwin --bundles app,dmg
       - name: Verify both architectures, microphone permission and signature
@@ -234,6 +243,9 @@ jobs:
   checksums:
     name: Checksums
     needs: [linux, windows, macos]
+    if: >-
+      ${{ !cancelled() && needs.macos.result == 'success' &&
+          (inputs.mac_only || (needs.linux.result == 'success' && needs.windows.result == 'success')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -242,8 +254,9 @@ jobs:
           path: macos
       - env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          tag="${{ inputs.tag || github.ref_name }}"
+          tag="$RELEASE_TAG"
           gh release upload "$tag" macos/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
           mkdir -p assets && cd assets
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --clobber
