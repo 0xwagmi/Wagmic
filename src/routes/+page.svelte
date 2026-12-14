@@ -262,15 +262,115 @@
     }
   }
 
+  const startupOptions = ["Library", "Online", "Pads", "Timeline"]
+    .map(label => ({ label, value: label.toLowerCase() }));
+  let startup = "library";
+  let retryMic = false;
+  let retryMonitor = false;
+  let settingsPage = "General";
+  let secretBusy = true;
+  let secretError = "";
+  let processing = true;
+
+  // Never scrub a legacy key before the private store acknowledges it.
+  async function loadCredentials(legacy = "") {
+    secretBusy = true;
+    lastfmKey = legacy;
+    try {
+      const key = await invoke<string | null>("secret_get", { name: "lastfm.key" });
+      const user = await invoke<string | null>("secret_get", { name: "lastfm.user" });
+      lastfmUser = user ?? lastfmUser;
+      lastfmKey = key || legacy;
+      if (legacy) {
+        if (key && key !== legacy) {
+          secretError = "A different key is already stored. Save your preferred key to finish migration.";
+          return;
+        }
+        if (!key) await invoke("secret_set", { name: "lastfm.key", value: legacy });
+        const prefs = JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}");
+        delete prefs.lastfmKey;
+        localStorage.setItem(LS_PREFS, JSON.stringify(prefs));
+      }
+    } catch {
+      secretError = "Could not load or migrate Last.fm. Check storage permissions before saving.";
+      flash(secretError);
+    } finally {
+      secretBusy = false;
+    }
+  }
+
+  async function saveCredentials(key: string, user: string) {
+    if (secretBusy) return false;
+    secretBusy = true;
+    secretError = "";
+    try {
+      if (key !== lastfmKey || JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}").lastfmKey) {
+        await invoke("secret_set", { name: "lastfm.key", value: key });
+        lastfmKey = key;
+        const prefs = JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}");
+        delete prefs.lastfmKey;
+        localStorage.setItem(LS_PREFS, JSON.stringify(prefs));
+      }
+      if (user !== lastfmUser) {
+        await invoke("secret_set", { name: "lastfm.user", value: user });
+        lastfmUser = user;
+      }
+      return savePrefs();
+    } catch {
+      secretError = "Last.fm changes were not fully saved. Try again.";
+      return false;
+    } finally {
+      secretBusy = false;
+    }
+  }
+
+  async function changeProcessing(change: () => Promise<void>) {
+    if (processing) return;
+    processing = true;
+    try {
+      await change();
+      savePrefs();
+    } catch (e) {
+      flash("Audio processing unchanged: " + String(e));
+    } finally {
+      processing = false;
+    }
+  }
+
+  async function reconnect() {
+    await refreshDevices();
+    const errors: string[] = [];
+    await setTarget(target).catch(() => { outputReady = false; errors.push("Output"); });
+    if (micMix || retryMic) await setMic(true, micSource || preferredSource()).catch(() => {
+      retryMic = true;
+      micMix = sidetone = false;
+      errors.push("Microphone");
+    });
+    if (monitorOn || retryMonitor) await setMonitor(true, monitorTarget).catch(() => {
+      retryMonitor = true;
+      monitorOn = sidetone = false;
+      errors.push("Monitor");
+    });
+    if (errors.length) flash(errors.join(", ") + " unavailable. Select another device.");
+    else flash("Devices refreshed");
+  }
+
   function savePrefs() {
-    localStorage.setItem(
-      LS_PREFS,
-      JSON.stringify({
-          target, monitorOn, monitorTarget, loop, masterGain, compactLibrary,
+    try {
+      localStorage.setItem(
+        LS_PREFS,
+        JSON.stringify({
+          ...JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}"),
+          startup, target, monitorOn, monitorTarget, loop, masterGain, compactLibrary,
           micMix, micSource, micGain, retrigger, theme, companion, denoise,
           lastfmUser, lastfmTag, discord,
         }),
-    );
+      );
+      return true;
+    } catch {
+      flash("Preferences could not be saved. Check available storage.");
+      return false;
+    }
   }
 
   function flatten(fs: Folder[], depth = 0, acc: { f: Folder; depth: number }[] = []) {
@@ -631,12 +731,28 @@
   /** Master volume — scales everything at render time (playing sounds, pads,
    *  and timeline clips, including ones that start later). Independent of the
    *  per-voice faders. */
+  // Serialize changes and keep only the newest pending slider position.
+  let pendingGain: number | null = null;
+  let applyingGain = false;
   async function applyMaster(v: number) {
-    masterGain = v;
+    pendingGain = v;
+    if (applyingGain) return;
+    applyingGain = true;
     try {
-      await invoke("set_master_gain", { gain: v });
+      while (pendingGain !== null) {
+        const gain: number = pendingGain;
+        pendingGain = null;
+        masterGain = await invoke<number>("set_master_gain", { gain }) ?? gain;
+      }
+      savePrefs();
     } catch (e) {
-      flash(String(e));
+      pendingGain = null;
+      document.querySelectorAll<HTMLInputElement>("input[data-master]").forEach(slider => {
+        slider.value = String(masterGain);
+      });
+      flash("Volume change failed: " + String(e));
+    } finally {
+      applyingGain = false;
     }
   }
 
@@ -697,6 +813,7 @@
     const active = await invoke<boolean>("set_monitor", { enabled, target: next || null });
     if (active !== enabled) throw new Error("Monitor unavailable. Check your output device.");
     chooseMonitor = false;
+    retryMonitor = false;
     monitorOn = active;
     monitorTarget = next;
     sidetone = false;
@@ -708,6 +825,7 @@
     const active = await invoke<boolean>("set_input", { source: enabled ? source : null, gain: micGain });
     if (active !== enabled) throw new Error("Microphone unavailable. Check your input device.");
     chooseMic = false;
+    retryMic = false;
     micMix = active;
     micSource = source;
     sidetone = false;
@@ -817,10 +935,15 @@
     void (async () => {
     let restoreMonitor = false;
     let restoreMic = false;
+    let legacy = "";
     const storedPrefs = localStorage.getItem(LS_PREFS);
     if (storedPrefs) {
       try {
         const p = JSON.parse(storedPrefs);
+        if (startupOptions.some(option => option.value === p.startup)) {
+          startup = p.startup;
+          view = p.startup;
+        }
         target = p.target ?? target;
         restoreMonitor = p.monitorOn === true;
         monitorTarget = p.monitorTarget ?? monitorTarget;
@@ -837,12 +960,7 @@
         discord = p.discord ?? discord;
         lastfmUser = p.lastfmUser ?? lastfmUser;
         lastfmTag = p.lastfmTag ?? lastfmTag;
-        // The key used to live here in plain text. Move it to the backend's secret
-        // store once, then scrub it from preferences.
-        if (typeof p.lastfmKey === "string" && p.lastfmKey) {
-          invoke("secret_set", { name: "lastfm.key", value: p.lastfmKey }).catch(() => {});
-          savePrefs();
-        }
+        if (typeof p.lastfmKey === "string") legacy = p.lastfmKey;
       } catch {
         /* ignore */
       }
@@ -855,8 +973,16 @@
         /* ignore */
       }
     }
-    // Denoise is engine state, not UI state: restore it before any audio flows.
-    if (denoise) invoke("set_denoise", { on: true }).catch(() => {});
+    void loadCredentials(legacy);
+    if (denoise) {
+      try {
+        await invoke("set_denoise", { on: true });
+      } catch (e) {
+        denoise = false;
+        flash("Noise reduction unavailable: " + String(e));
+      }
+    }
+    processing = false;
     // Master volume lives in the mixer (render time), so seed it from prefs.
     try {
       await invoke("set_master_gain", { gain: masterGain });
@@ -870,10 +996,10 @@
       await setTarget(target).catch(() => { outputReady = false; });
       const failures: string[] = [];
       if (restoreMic) {
-        await setMic(true, micSource || preferredSource()).catch(() => failures.push("Microphone"));
+        await setMic(true, micSource || preferredSource()).catch(() => { retryMic = true; failures.push("Microphone"); });
       }
       if (restoreMonitor) {
-        await setMonitor(true, monitorTarget).catch(() => failures.push("Monitor"));
+        await setMonitor(true, monitorTarget).catch(() => { retryMonitor = true; failures.push("Monitor"); });
       }
       if (failures.length) flash(failures.join(" and ") + " unavailable. Check your devices and try again.");
     } catch (e) {
@@ -1043,9 +1169,8 @@
           min="0"
           max="1"
           step="0.01"
-          bind:value={masterGain}
+          data-master value={masterGain}
           oninput={(e) => applyMaster(Number(e.currentTarget.value))}
-          onchange={savePrefs}
         />
       </label>
 
@@ -1071,7 +1196,8 @@
        the playing row and auto-advance while the audio kept playing -->
   <div class="online-host" class:off={view !== "online"}>
     <Online
-      onSettings={() => (view = "settings")}
+      lfKey={lastfmKey} lfUser={lastfmUser}
+      onSettings={() => { settingsPage = "Integrations"; view = "settings"; }}
       onChanged={() => void refreshLibrary()}
       onStart={stopLib}
       onNowPlaying={(n) => (onlineNow = n)}
@@ -1238,18 +1364,71 @@
       }}
       {lastfmKey}
       {lastfmUser}
-      onLastfm={(k, u) => {
-        lastfmKey = k;
-        lastfmUser = u;
-        savePrefs();
-      }}
+      onLastfm={saveCredentials}
       {denoise}
-      onDenoise={(v) => {
+      onDenoise={v => changeProcessing(async () => {
+        await invoke("set_denoise", { on: v });
         denoise = v;
-        invoke("set_denoise", { on: v }).catch(() => {});
-        savePrefs();
+      })}
+      bind:page={settingsPage} {processing} {secretBusy} {secretError}
+      onPads={() => (view = "pads")}
+      onUpdate={async () => {
+        const result = await invoke<typeof update>("update_check");
+        if (result) update = result;
+        else flash("No newer release found");
       }}
-    />
+    >
+      <div slot="startup" class="pref">
+        Open Wagmify to
+        <Select title="Startup tab" options={startupOptions} value={startup} width="155px"
+          onchange={v => { startup = v; savePrefs(); }} />
+      </div>
+      <div slot="general">
+        <button class="pref" role="switch" aria-checked={compactLibrary}
+          onclick={() => { compactLibrary = !compactLibrary; savePrefs(); }}>
+          Compact library rows<i></i>
+        </button>
+      </div>
+      <div slot="audio">
+        <div class="pref">Call output
+          <Select title="Call output" options={sinkOpts} value={outputReady ? target : ""} width="210px" onchange={v => changeDevice(() => setTarget(v))} />
+        </div>
+        <button class="pref" disabled={deviceBusy} role="switch" aria-checked={monitorOn}
+          onclick={() => changeDevice(() => setMonitor(!monitorOn, monitorTarget))}>Monitor playback<i></i></button>
+        <div class="pref">Headphones
+          <Select title="Headphones"  options={monitorOpts} value={monitorTarget} width="210px" onchange={v => changeDevice(() => setMonitor(true, v))} />
+        </div>
+        <div class="pref">
+          <button class="ghost" disabled={deviceBusy} onclick={() => changeDevice(reconnect)}>Reconnect devices</button>
+          <button class="ghost" disabled={!monitorOn} onclick={() => invoke("play_test_tone", {route:"monitor", ms:400}).catch(e => flash(String(e)))}>Test headphones</button>
+        </div>
+      </div>
+      <div slot="input">
+        <button class="pref" disabled={deviceBusy} role="switch" aria-checked={micMix}
+          onclick={() => changeDevice(() => setMic(!micMix, micSource || preferredSource()))}>Mix microphone into call<i></i></button>
+        <div class="pref">Input device
+          <Select title="Input device"  options={sourceOpts} value={micSource} width="210px" onchange={v => changeDevice(() => setMic(!!v, v))} />
+        </div>
+        <label class="pref">Input gain
+          <input disabled={deviceBusy || !micMix} type="range" min="0" max="2" step=".01" value={micGain}
+            onchange={e => applyMicGain(e.currentTarget)} />{Math.round(micGain * 100)}%
+        </label>
+        <button class="pref" role="switch" aria-checked={sidetone} disabled={deviceBusy || !monitorOn || !micMix}
+          onclick={toggleSidetone}>Hear myself in headphones<i></i></button>
+        {#if !monitorOn || !micMix}<small>Enable Monitor playback and microphone mixing to hear yourself.</small>{/if}
+      </div>
+      <div slot="playback">
+        <label class="pref">Master volume
+          <input type="range" min="0" max="1" step=".01" data-master value={masterGain}
+            oninput={e => applyMaster(+e.currentTarget.value)} />{Math.round(masterGain * 100)}%
+        </label>
+        <button class="pref" role="switch" aria-checked={loop}
+          onclick={() => { loop = !loop; savePrefs(); }}>Loop sounds<i></i></button>
+        <div class="pref">Triggering the same sound
+          <Select title="Triggering the same sound"  options={retriggerOpts} value={retrigger} width="128px" onchange={v => { retrigger = v; savePrefs(); }} />
+        </div>
+      </div>
+    </Settings>
   {/if}
 
   {#if companion}
@@ -1312,7 +1491,7 @@
   />
 
     {#if toast}
-      <span class="toast">
+      <span class="toast" role="status">
         {toast}
         {#if toastAction}
           <button
@@ -1330,6 +1509,20 @@
 </main>
 
 <style>
+  .pref {
+    display:flex; width:100%; min-height:45px; align-items:center; gap:12px;
+    justify-content:space-between; background:none; color:var(--text);
+    padding:6px 0; border:none; font:inherit; font-size:13px;
+  }
+  .pref + .pref { border-top:1px solid var(--border); }
+  .pref input { margin-left:auto; width:min(38%,180px); accent-color:var(--accent); }
+  .pref:disabled { opacity:.5; }
+  button.pref { cursor:pointer; }
+  .pref i { width:32px; height:18px; background:#ffffff30; border-radius:12px; }
+  .pref i::after { content:""; display:block; margin:2px; border-radius:50%; background:white; width:14px; height:14px; transition:transform .15s; }
+  .pref[aria-checked=true] i { background:var(--accent); }
+  .pref[aria-checked=true] i::after { transform:translateX(14px); }
+
   /* contents = the child lays out exactly as before; off = gone but alive */
   .online-host { display: contents; }
   .online-host.off { display: none; }
@@ -1628,7 +1821,7 @@
     border-radius: 14px;
     padding: 10px 14px;
     box-shadow: 0 8px 30px #0007;
-    color: var(--ok);
+    color: var(--text);
     font-size: 12px;
     display: inline-flex;
     align-items: center;

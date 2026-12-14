@@ -85,7 +85,6 @@
     } | null,
   ) => void = () => {};
 
-  const LS_PREFS = "sb.prefs";
   const LS_RECENT = "sb.recent";
   /** decoration only: covers for saves made before covers were written beside the file */
   const LS_COVERS = "sb.covers";
@@ -97,8 +96,8 @@
 
   const STATIONS = ["synthwave", "lofi", "phonk", "city pop", "dnb", "hyperpop"];
 
-  let lfKey = "";
-  let lfUser = "";
+  export let lfKey = "";
+  export let lfUser = "";
 
   let collection: Collection = { kind: "trending" };
   let rows: Track[] = [];
@@ -230,12 +229,6 @@ function readPrefs() {
   try {
     const c = JSON.parse(localStorage.getItem(LS_COVERS) ?? "{}");
     if (c && typeof c === "object") covers = c;
-  } catch {
-    /* ignore */
-  }
-  try {
-    const p = JSON.parse(localStorage.getItem(LS_PREFS) ?? "{}");
-    lfUser = p.lastfmUser ?? "";
   } catch {
     /* ignore */
   }
@@ -827,19 +820,17 @@ function watch() {
   }, 700);
 }
 
+function credentialsChanged(key: string, user: string) {
+  if (key && (collection.kind === "tag" || (collection.kind === "loved" && user))) {
+    void open(collection);
+  }
+}
+$: credentialsChanged(lfKey, lfUser);
+
 onMount(() => {
   readPrefs();
   onApi({ toggle: togglePause, stop, seek: seekTo, next, prev });
-  // credentials come from the backend's private store
-  invoke<string | null>("secret_get", { name: "lastfm.key" })
-    .then((k) => {
-      lfKey = k ?? "";
-      // a loved/tag view opened before the key arrived needs a retry
-      if (lfKey && (collection.kind === "loved" || collection.kind === "tag")) {
-        void open(collection);
-      }
-    })
-    .catch(() => {});
+
   void refreshSaved();
   void open(collection);
   watch();
