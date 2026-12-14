@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::bus::Pcm;
+use crate::bus::{Pcm, MAX_VOICES};
 use crate::stream::StreamVoice;
 
 pub type VoiceId = u64;
@@ -69,6 +69,7 @@ pub enum VoiceSource {
 }
 
 pub struct Voice {
+    protected: bool,
     pub id: VoiceId,
     pub key: String,
     pub label: String,
@@ -108,6 +109,22 @@ impl Mixer {
         }
     }
 
+    pub(crate) fn contains(&self, id: VoiceId) -> bool {
+        self.voices.iter().any(|v| v.id == id)
+    }
+
+    // Preserve admission order. Never steal a music or timeline voice.
+    fn insert(&mut self, voice: Voice) -> anyhow::Result<()> {
+        if self.voices.len() >= MAX_VOICES {
+            let Some(index) = self.voices.iter().position(|v| !v.protected) else {
+                anyhow::bail!("All {MAX_VOICES} voices are playing music or timeline clips");
+            };
+            self.voices.remove(index);
+        }
+        self.voices.push(voice);
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add(
         &mut self,
@@ -118,8 +135,9 @@ impl Mixer {
         gain: f32,
         looped: bool,
         route: Route,
-    ) {
-        self.voices.push(Voice {
+    ) -> anyhow::Result<()> {
+        self.insert(Voice {
+            protected: false,
             id,
             key,
             label,
@@ -129,7 +147,7 @@ impl Mixer {
             looped,
             route,
             done: false,
-        });
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -142,8 +160,10 @@ impl Mixer {
         gain: f32,
         looped: bool,
         route: Route,
-    ) {
-        self.voices.push(Voice {
+        protected: bool,
+    ) -> anyhow::Result<()> {
+        self.insert(Voice {
+            protected,
             id,
             key,
             label,
@@ -153,7 +173,7 @@ impl Mixer {
             looped,
             route,
             done: false,
-        });
+        })
     }
 
     pub fn set_paused(&mut self, id: VoiceId, paused: bool) {
@@ -281,6 +301,7 @@ impl Mixer {
             match &mut v.source {
                 VoiceSource::Buffered(pcm) => {
                     if pcm.is_empty() {
+                        v.done = true;
                         continue;
                     }
                     let len = pcm.len();
@@ -382,7 +403,7 @@ mod tests {
 
     fn mix(route: Route) -> (f32, f32) {
         let mut m = Mixer::new(2);
-        m.add(1, "k".into(), "a".into(), Arc::new(vec![0.5f32; 8]), 1.0, false, route);
+        m.add(1, "k".into(), "a".into(), Arc::new(vec![0.5f32; 8]), 1.0, false, route).unwrap();
         let mut mic = vec![0f32; 8];
         let mut mon = vec![0f32; 8];
         m.render(&mut mic, Some(&mut mon));
@@ -407,17 +428,34 @@ mod tests {
     #[test]
     fn monitor_optional() {
         let mut m = Mixer::new(2);
-        m.add(1, "k".into(), "x".into(), Arc::new(vec![0.25f32; 4]), 1.0, false, Route::Monitor);
+        m.add(1, "k".into(), "x".into(), Arc::new(vec![0.25f32; 4]), 1.0, false, Route::Monitor).unwrap();
         let mut mic = vec![0f32; 4];
         m.render(&mut mic, None);
         assert!(mic.iter().all(|s| *s == 0.0));
     }
 
     #[test]
+    fn buffered_burst_is_bounded_and_protected_voices_survive() {
+        let mut m = Mixer::new(2);
+        let pcm = Arc::new(vec![0.2; 8]);
+        for id in 0..256 {
+            m.add(id, id.to_string(), "pad".into(), pcm.clone(), 1., true, Route::Both).unwrap();
+        }
+        assert_eq!(m.active().len(), MAX_VOICES);
+        assert_eq!(m.active()[0].id, 256 - MAX_VOICES as u64);
+        for v in &mut m.voices {
+            v.protected = true;
+        }
+        assert!(m.add(256, "x".into(), "x".into(), pcm, 1., false, Route::Both).is_err());
+        assert_eq!(m.active().len(), MAX_VOICES);
+        assert!(!m.contains(256));
+    }
+
+    #[test]
     fn voices_overlap_and_sum() {
         let mut m = Mixer::new(2);
-        m.add(1, "a".into(), "a".into(), Arc::new(vec![0.5f32; 8]), 1.0, false, Route::Mic);
-        m.add(2, "b".into(), "b".into(), Arc::new(vec![0.25f32; 8]), 1.0, false, Route::Mic);
+        m.add(1, "a".into(), "a".into(), Arc::new(vec![0.5f32; 8]), 1.0, false, Route::Mic).unwrap();
+        m.add(2, "b".into(), "b".into(), Arc::new(vec![0.25f32; 8]), 1.0, false, Route::Mic).unwrap();
         let mut out = vec![0f32; 8];
         m.render(&mut out, None);
         assert!(out.iter().all(|s| (*s - 0.75).abs() < 1e-6));
@@ -427,8 +465,8 @@ mod tests {
     #[test]
     fn stop_key_removes_all_copies() {
         let mut m = Mixer::new(2);
-        m.add(1, "same".into(), "s".into(), Arc::new(vec![0.4f32; 8]), 1.0, true, Route::Mic);
-        m.add(2, "same".into(), "s".into(), Arc::new(vec![0.4f32; 8]), 1.0, true, Route::Mic);
+        m.add(1, "same".into(), "s".into(), Arc::new(vec![0.4f32; 8]), 1.0, true, Route::Mic).unwrap();
+        m.add(2, "same".into(), "s".into(), Arc::new(vec![0.4f32; 8]), 1.0, true, Route::Mic).unwrap();
         assert_eq!(m.stop_key("same"), 2);
         assert!(!m.is_key_active("same"));
     }
@@ -436,7 +474,7 @@ mod tests {
     #[test]
     fn master_scales_playing_voices() {
         let mut m = Mixer::new(2);
-        m.add(1, "k".into(), "a".into(), Arc::new(vec![0.8f32; 4]), 1.0, false, Route::Mic);
+        m.add(1, "k".into(), "a".into(), Arc::new(vec![0.8f32; 4]), 1.0, false, Route::Mic).unwrap();
         m.set_master(0.5);
         let mut out = vec![0f32; 4];
         m.render(&mut out, None);
@@ -449,7 +487,7 @@ mod tests {
         // master volume entirely.
         let mut m = Mixer::new(2);
         m.set_master(0.25);
-        m.add(7, "clip".into(), "c".into(), Arc::new(vec![0.8f32; 4]), 1.0, false, Route::Mic);
+        m.add(7, "clip".into(), "c".into(), Arc::new(vec![0.8f32; 4]), 1.0, false, Route::Mic).unwrap();
         let mut out = vec![0f32; 4];
         m.render(&mut out, None);
         assert!((out[0] - 0.2).abs() < 1e-6);
@@ -459,7 +497,7 @@ mod tests {
     fn master_scales_the_monitor_bus_too() {
         let mut m = Mixer::new(2);
         m.set_master(0.5);
-        m.add(1, "k".into(), "a".into(), Arc::new(vec![0.6f32; 4]), 1.0, false, Route::Both);
+        m.add(1, "k".into(), "a".into(), Arc::new(vec![0.6f32; 4]), 1.0, false, Route::Both).unwrap();
         let mut mic = vec![0f32; 4];
         let mut mon = vec![0f32; 4];
         m.render(&mut mic, Some(&mut mon));
@@ -470,7 +508,7 @@ mod tests {
     #[test]
     fn looping_voice_persists() {
         let mut m = Mixer::new(2);
-        m.add(1, "loop".into(), "loop".into(), Arc::new(vec![0.5f32; 4]), 1.0, true, Route::Mic);
+        m.add(1, "loop".into(), "loop".into(), Arc::new(vec![0.5f32; 4]), 1.0, true, Route::Mic).unwrap();
         let mut out = vec![0f32; 16];
         m.render(&mut out, None);
         assert!(out.iter().all(|s| (*s - 0.5).abs() < 1e-6));

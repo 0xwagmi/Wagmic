@@ -82,7 +82,7 @@ impl Shared {
 /// so writing to the timeline while it plays — adding a sound, deleting one,
 /// dragging one — does not need a restart. A restart would drop the playhead
 /// and cut every voice, which is exactly what you don't want mid-call.
-struct Arrangement {
+pub(crate) struct Arrangement {
     clips: Vec<Clip>,
     /// Durations probed once, so the scheduler never touches the filesystem.
     durs: Vec<f64>,
@@ -257,18 +257,22 @@ fn duration_of(path: &str, _engine: &Engine) -> f64 {
     crate::tags::duration_secs(&PathBuf::from(path)).unwrap_or(1.0)
 }
 
-/// Start playing `clips`, looping if `looped`.
-pub fn play(
+pub(crate) fn prepare(engine: &Engine, clips: Vec<Clip>, from_secs: f64) -> Arrangement {
+    let from = from_secs.max(0.0);
+    let clips: Vec<Clip> = clips.into_iter().filter(|c| c.start >= 0.0).collect();
+    // Probe each file once, up front: the scheduler must never block on I/O.
+    let durs: Vec<f64> = clips.iter().map(|c| c.edit.duration(|| duration_of(&c.path, engine))).collect();
+    Arrangement::new(clips, durs, from)
+}
+
+pub(crate) fn start(
     engine: Arc<Engine>,
-    clips: Vec<Clip>,
+    prepared: Arrangement,
     looped: bool,
     from_secs: f64,
 ) -> Result<Player, String> {
     let from = from_secs.max(0.0);
-    let clips: Vec<Clip> = clips.into_iter().filter(|c| c.start >= 0.0).collect();
-    // Probe each file once, up front: the scheduler must never block on I/O.
-    let durs: Vec<f64> = clips.iter().map(|c| c.edit.duration(|| duration_of(&c.path, &engine))).collect();
-    let arrangement = Arc::new(Mutex::new(Arrangement::new(clips, durs, from)));
+    let arrangement = Arc::new(Mutex::new(prepared));
     let length = arrangement.lock().unwrap().length();
 
     let shared = Arc::new(Shared {
@@ -379,6 +383,14 @@ fn spawn_clip(
     skip: f64,
     _dur: f64,
 ) {
+    // Reserve before spawning, not after creating a thread for every due clip.
+    let request = match engine.request(true) {
+        Ok(request) => request,
+        Err(e) => {
+            log::warn!("[timeline] skipping clip {}: {e}", clip.id);
+            return;
+        }
+    };
     let key = format!("{KEY_PREFIX}{round}:{}", clip.id);
     // Mirror manual triggering: also play to the monitor if it's on, so you can
     // hear the arrangement you're building.
@@ -404,7 +416,7 @@ fn spawn_clip(
             if stop.stop.load(Ordering::Relaxed) {
                 return; // the timeline was stopped while we were starting
             }
-            match eng.play_segment(key, label, path, gain, route, clip.edit, skip) {
+            match request.play_segment(key, label, path, gain, route, clip.edit, skip) {
                 Ok(id) => {
                     // A trim or mixer edit can replace this player while the
                     // decoder opens. Never leave a late voice in the mixer.
@@ -412,6 +424,9 @@ fn spawn_clip(
                     if stop.stop.load(Ordering::Relaxed) || !stop.playing.load(Ordering::Relaxed) {
                         eng.stop(id);
                     } else {
+                        // Finished voices disappear from the mixer automatically.
+                        // Keep at most one mixer's worth, not a history of every loop.
+                        eng.prune_finished(&mut voices);
                         voices.push((clip_id, id));
                     }
                 }

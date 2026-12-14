@@ -29,6 +29,7 @@
   export let onConsumed: () => void = () => {};
   export let onDone: (s: Imported) => void = () => {};
   export let onClose: () => void = () => {};
+  export let beginPlayback: () => () => void = () => () => {};
 
   type Job = {
     id: string;
@@ -71,6 +72,7 @@
     const link = url.trim();
     if (!link || linkBusy) return;
     linkBusy = true;
+    const finish = beginPlayback();
     linkError = "";
     try {
       const v = await invoke<{ id: number; title: string; buffered_ms: number }>("play_link", {
@@ -82,6 +84,7 @@
     } catch (e) {
       linkError = String(e);
     } finally {
+      finish();
       linkBusy = false;
     }
   }

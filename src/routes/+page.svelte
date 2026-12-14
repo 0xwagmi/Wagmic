@@ -163,6 +163,17 @@
   let view: "library" | "online" | "pads" | "timeline" | "settings" = "library";
   let voices: Voice[] = [];
   let libRequest = 0;
+  let pendingSounds = 0;
+  let playbackGeneration = 0;
+
+  // A link can still be resolving after its import dialog is closed.
+  function beginLinkPlayback() {
+    const run = playbackGeneration;
+    pendingSounds++;
+    return () => {
+      if (run === playbackGeneration) pendingSounds--;
+    };
+  }
   let libArtwork: string | null = null;
   let importOpen = false;
   let pendingFiles: string[] = [];
@@ -545,6 +556,8 @@
   }
 
   async function play(s: Sound) {
+    const run = playbackGeneration;
+    pendingSounds++;
     try {
       const id = await invoke<number | null>("play_sound", {
         path: s.path,
@@ -555,6 +568,7 @@
       });
       if (id == null && retrigger === "toggle") flash(`stopped ${s.name}`);
     } catch (e) {
+      if (run !== playbackGeneration) return;
       const msg = String(e);
       // HE-AAC / AAC-Main and friends: the mixer can't decode them, but ffmpeg
       // can re-encode a copy that it can.
@@ -566,11 +580,15 @@
       } else {
         flash(msg);
       }
+    } finally {
+      if (run === playbackGeneration) pendingSounds--;
     }
   }
 
   /** Re-encode an unplayable library file, then play it. */
   async function convertAndPlay(s: Sound) {
+    const run = playbackGeneration;
+    pendingSounds++;
     try {
       const got = await invoke<{ path: string; name: string; converted: boolean }>("convert_sound", {
         job: `convert-${s.id}`,
@@ -578,14 +596,20 @@
       });
       flash(got.converted ? `Converted ${got.name}` : `${got.name} is fine`);
       await refreshLibrary();
+      if (run !== playbackGeneration) return;
       await play({ ...s, path: got.path, name: got.name });
     } catch (e) {
+      if (run !== playbackGeneration) return;
       flash(String(e));
+    } finally {
+      if (run === playbackGeneration) pendingSounds--;
     }
   }
 
   /** Play a sound into the call by path (used by pads / hotkeys). */
   async function playPath(path: string, _label: string) {
+    const run = playbackGeneration;
+    pendingSounds++;
     try {
       await invoke("play_sound", {
         path,
@@ -595,7 +619,10 @@
         retrigger,
       });
     } catch (e) {
+      if (run !== playbackGeneration) return;
       flash(String(e));
+    } finally {
+      if (run === playbackGeneration) pendingSounds--;
     }
   }
 
@@ -633,6 +660,7 @@
         gain: 1,
         looped: false,
         route: "both", // a track you chose to hear, so both sides
+        music: true,
         retrigger: "choke",
       });
       if (request !== libRequest) {
@@ -684,8 +712,11 @@
 
   /** Play only to your own output, so the call never hears it. */
   async function preview(s: Sound) {
+    const run = playbackGeneration;
+    pendingSounds++;
     try {
       if (!monitorOn && !(await changeDevice(() => setMonitor(true, monitorTarget)))) return;
+      if (run !== playbackGeneration) return;
       await invoke("play_sound", {
         path: s.path,
         gain: 1,
@@ -693,7 +724,10 @@
         route: "monitor",
       });
     } catch (e) {
+      if (run !== playbackGeneration) return;
       flash(String(e));
+    } finally {
+      if (run === playbackGeneration) pendingSounds--;
     }
   }
 
@@ -701,6 +735,8 @@
   let timelinePlaying = false;
 
   async function stopAll() {
+    playbackGeneration++;
+    pendingSounds = 0;
     // Reset the transport immediately and queue a stop after any pending play.
     timeline?.stop();
     stopLib();
@@ -1189,7 +1225,7 @@
         width="116px"
       />
       <button class="ghost" onclick={tone}>Test tone</button>
-      <button class="stop" onclick={stopAll} disabled={!voices.length && !libTrack && !onlineNow && !(view === "timeline" && timelinePlaying)}><Square size={12} fill="currentColor" /> Stop all</button>
+      <button class="stop" onclick={stopAll} disabled={!pendingSounds && !voices.length && !libTrack && !onlineNow && !(view === "timeline" && timelinePlaying)}><Square size={12} fill="currentColor" /> Stop all</button>
     </div>
   </header>
 
@@ -1462,6 +1498,7 @@
 
   {#if importOpen}
     <Import
+      beginPlayback={beginLinkPlayback}
       dest={selected?.path ?? roots[0] ?? ""}
       folders={allFolderPaths()}
       bind:pending={pendingFiles}

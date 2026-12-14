@@ -19,6 +19,35 @@ use crate::decode::StreamDecoder;
 
 const RING_SECONDS: usize = 2;
 
+// Replacing a voice signals cancellation but does not join its thread on the
+// audio callback. Count workers until actual exit, even during rapid retriggers.
+const MAX_DECODERS: u64 = crate::bus::MAX_VOICES as u64 + 32;
+static DECODERS: AtomicU64 = AtomicU64::new(0);
+
+struct DecoderSlot;
+impl Drop for DecoderSlot {
+    fn drop(&mut self) {
+        DECODERS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn start_decoder(
+    decoder: StreamDecoder,
+    producer: Producer<f32>,
+    ctl: Arc<StreamControl>,
+) -> Result<()> {
+    let count = DECODERS.fetch_add(1, Ordering::Relaxed);
+    let slot = DecoderSlot;
+    anyhow::ensure!(count < MAX_DECODERS, "Too many sounds decoding at once");
+    thread::Builder::new()
+        .name("voice-decoder".into())
+        .spawn(move || {
+            let _slot = slot;
+            decode_loop(decoder, producer, ctl);
+        })?;
+    Ok(())
+}
+
 pub struct StreamControl {
     stop: Arc<AtomicBool>,
     seek: AtomicI64, // requested target frame, -1 = none
@@ -174,6 +203,7 @@ pub fn spawn_url(
         ready: AtomicBool::new(false),
         paused: AtomicBool::new(false),
     });
+    start_decoder(decoder, producer, control.clone())?;
     // keep caching the rest of the track in the background: it survives pausing,
     // and stops when this voice is stopped
     if let Some(handle) = prefetcher {
@@ -184,11 +214,6 @@ pub fn spawn_url(
             .spawn(move || handle.prefetch(url2, stop2.stop_flag()))
             .ok();
     }
-    let ctl = control.clone();
-    thread::Builder::new()
-        .name("voice-decoder-net".into())
-        .spawn(move || decode_loop(decoder, producer, ctl))
-        .expect("spawn net voice decoder");
 
     // wait for the first audio to land, but never longer than `prebuffer`
     let deadline = std::time::Instant::now() + prebuffer;
@@ -257,11 +282,7 @@ pub(crate) fn segment(
         ready: AtomicBool::new(true),
         paused: AtomicBool::new(false),
     });
-    let ctl = control.clone();
-    thread::Builder::new()
-        .name("voice-decoder".into())
-        .spawn(move || decode_loop(decoder, producer, ctl))
-        .expect("spawn voice decoder");
+    start_decoder(decoder, producer, control.clone())?;
 
     Ok(StreamVoice {
         consumer,
@@ -336,12 +357,12 @@ fn decode_loop(mut decoder: StreamDecoder, mut producer: Producer<f32>, ctl: Arc
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::bus::BusFormat;
 
     /// A tiny mono 48 kHz WAV, so the decoder has something real to read.
-    fn wav(path: &std::path::Path, frames: usize) {
+    pub(crate) fn wav(path: &std::path::Path, frames: usize) {
         let mut out = Vec::new();
         let data_len = (frames * 2) as u32;
         out.extend_from_slice(b"RIFF");

@@ -187,7 +187,7 @@ fn cmd_file(args: &[String]) -> Result<()> {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(gap));
         }
-        let id = engine.play(label.clone(), label.clone(), pcm.clone(), gain, looped, audio_core::mixer::Route::Mic);
+        let id = engine.play(label.clone(), label.clone(), pcm.clone(), gain, looped, audio_core::mixer::Route::Mic)?;
         println!("  voice #{id} started");
     }
     std::thread::sleep(Duration::from_secs(seconds));
@@ -242,7 +242,7 @@ fn cmd_native(args: &[String]) -> Result<()> {
         decoded.pcm.len() / fmt.channels as usize,
         decoded.duration_secs
     );
-    engine.play(label.clone(), label, Arc::new(decoded.pcm), gain, false, audio_core::mixer::Route::Mic);
+    engine.play(label.clone(), label, Arc::new(decoded.pcm), gain, false, audio_core::mixer::Route::Mic)?;
     std::thread::sleep(Duration::from_secs(seconds));
     engine.stop_all();
     std::thread::sleep(Duration::from_millis(200));

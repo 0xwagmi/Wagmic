@@ -4,6 +4,9 @@
 //! Because the mic capture happens *here*, "talk + play sounds at once" needs no
 //! external `pw-link` wiring: the engine sums them and emits one stream.
 
+mod playback;
+pub use playback::PlaybackRequest;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -92,6 +95,8 @@ pub struct Engine {
     denoise: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     next_id: AtomicU64,
+    generation: AtomicU64,
+    opening: AtomicU64,
     writer: Mutex<Option<JoinHandle<()>>>,
     reader: Mutex<Option<JoinHandle<()>>>,
     /// The timeline currently playing, if any.
@@ -117,6 +122,8 @@ impl Engine {
             denoise: Arc::new(AtomicBool::new(false)),
             running: Arc::new(AtomicBool::new(true)),
             next_id: AtomicU64::new(1),
+            generation: AtomicU64::new(0),
+            opening: AtomicU64::new(0),
             writer: Mutex::new(None),
             reader: Mutex::new(None),
             timeline: Mutex::new(None),
@@ -314,104 +321,18 @@ impl Engine {
 
     #[allow(clippy::too_many_arguments)]
     pub fn play(
-        &self,
-        key: impl Into<String>,
-        label: impl Into<String>,
-        pcm: Arc<Pcm>,
-        gain: f32,
-        looped: bool,
-        route: Route,
-    ) -> VoiceId {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.mixer
-            .lock()
-            .unwrap()
-            .add(id, key.into(), label.into(), pcm, gain, looped, route);
-        id
+        self: &Arc<Self>, key: impl Into<String>, label: impl Into<String>, pcm: Arc<Pcm>,
+        gain: f32, looped: bool, route: Route,
+    ) -> Result<VoiceId> {
+        self.request(false)?.play(key.into(), label.into(), pcm, gain, looped, route)
     }
 
-    /// Start a voice that streams from a file (decoded by its own thread).
-    #[allow(clippy::too_many_arguments)]
     pub fn play_stream(
-        &self,
-        key: impl Into<String>,
-        label: impl Into<String>,
-        path: std::path::PathBuf,
-        gain: f32,
-        looped: bool,
-        route: Route,
+        self: &Arc<Self>, key: impl Into<String>, label: impl Into<String>, path: std::path::PathBuf,
+        gain: f32, looped: bool, route: Route,
     ) -> Result<VoiceId> {
-        let voice = crate::stream::spawn(path, self.format, looped)?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.mixer
-            .lock()
-            .unwrap()
-            .add_stream(id, key.into(), label.into(), voice, gain, looped, route);
-        Ok(id)
-    }
-
-    /// Start a streaming voice that begins `skip_secs` into the file.
-    #[allow(clippy::too_many_arguments)]
-    /// Play a resolved stream URL; returns the voice, plus how long it took to
-    /// buffer the first audio.
-    pub fn play_url_stream(
-        &self,
-        key: impl Into<String>,
-        label: impl Into<String>,
-        url: String,
-        gain: f32,
-        looped: bool,
-        route: Route,
-        cache: Option<std::path::PathBuf>,
-    ) -> Result<(VoiceId, std::time::Duration)> {
-        let (voice, took) = crate::stream::spawn_url(
-            url,
-            self.format,
-            looped,
-            std::time::Duration::from_millis(6000),
-            cache,
-        )?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.mixer
-            .lock()
-            .unwrap()
-            .add_stream(id, key.into(), label.into(), voice, gain, looped, route);
-        Ok((id, took))
-    }
-
-    pub(crate) fn play_segment(
-        &self,
-        key: String,
-        label: String,
-        path: std::path::PathBuf,
-        gain: f32,
-        route: Route,
-        edit: crate::arrangement::Edit,
-        skip: f64,
-    ) -> Result<VoiceId> {
-        let voice = crate::stream::segment(path, self.format, false, skip, Some(edit))?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.mixer.lock().unwrap().add_stream(id, key, label, voice, gain, false, route);
-        Ok(id)
-    }
-
-    pub fn play_stream_from(
-        &self,
-        key: impl Into<String>,
-        label: impl Into<String>,
-        path: std::path::PathBuf,
-        gain: f32,
-        looped: bool,
-        route: Route,
-        skip_secs: f64,
-    ) -> Result<VoiceId> {
-        let voice = crate::stream::spawn_from(path, self.format, looped, skip_secs)?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.mixer
-            .lock()
-            .unwrap()
-            .add_stream(id, key.into(), label.into(), voice, gain, looped, route);
-        Ok(id)
+        self.request(false)?.play_file(key.into(), label.into(), path, gain, looped, route,
+            mixer::Retrigger::Layer)?.ok_or_else(|| anyhow::anyhow!("Playback cancelled"))
     }
 
     /// Stop every voice started with this key (for choke/toggle retrigger).
@@ -434,8 +355,13 @@ impl Engine {
     pub fn stop_all(&self) {
         // Join the scheduler before clearing voices. Joining while holding
         // the mixer lock would deadlock when the scheduler stops its voices.
-        self.stop_timeline();
-        self.mixer.lock().unwrap().stop_all();
+        let mut slot = self.timeline.lock().unwrap();
+        if let Some(player) = slot.take() {
+            player.stop();
+        }
+        let mut mixer = self.mixer.lock().unwrap();
+        self.generation.fetch_add(1, Ordering::Release);
+        mixer.stop_all();
     }
 
     pub fn set_gain(&self, id: VoiceId, gain: f32) {
@@ -472,12 +398,7 @@ impl Engine {
         looped: bool,
         from_secs: f64,
     ) -> Result<crate::timeline::TimelineStatus> {
-        self.stop_timeline();
-        let player = crate::timeline::play(self.clone(), clips, looped, from_secs.max(0.0))
-            .map_err(anyhow::Error::msg)?;
-        let status = player.status();
-        *self.timeline.lock().unwrap() = Some(player);
-        Ok(status)
+        self.request(true)?.play_timeline(clips, looped, from_secs)
     }
 
     /// Add a clip to the *running* timeline. Nothing restarts and no other

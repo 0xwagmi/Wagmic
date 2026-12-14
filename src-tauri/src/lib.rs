@@ -292,6 +292,7 @@ fn play_test_tone(
     ms: Option<u32>,
     route: Option<String>,
 ) -> Result<u64, String> {
+    let request = state.engine.request(false).map_err(|e| e.to_string())?;
     let fmt = state.engine.format();
     let pcm = Arc::new(audio_core::bus::sine(
         fmt,
@@ -300,7 +301,8 @@ fn play_test_tone(
         0.25,
     ));
     let route = Route::parse(route.as_deref().unwrap_or("mic"));
-    Ok(state.engine.play("test-tone", "test tone", pcm, 1.0, false, route))
+    request.play("test-tone".into(), "test tone".into(), pcm, 1.0, false, route)
+        .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -396,8 +398,9 @@ async fn play_sound(
     looped: Option<bool>,
     route: Option<String>,
     retrigger: Option<String>,
+    music: Option<bool>,
 ) -> Result<Option<u64>, String> {
-    let engine = state.engine.clone();
+    let request = state.engine.request(music.unwrap_or(false)).map_err(|e| e.to_string())?;
     let gain = gain.unwrap_or(0.85);
     let looped = looped.unwrap_or(false);
     let route = Route::parse(route.as_deref().unwrap_or("mic"));
@@ -409,27 +412,8 @@ async fn play_sound(
             .and_then(|s| s.to_str())
             .unwrap_or("sound")
             .to_string();
-        let start = |engine: &std::sync::Arc<audio_core::engine::Engine>| {
-            engine
-                .play_stream(path.clone(), label.clone(), PathBuf::from(&path), gain, looped, route)
-                .map(Some)
-                .map_err(|e| e.to_string())
-        };
-
-        match retrigger {
-            // already playing → stop it (play/stop toggle)
-            Retrigger::Toggle if engine.is_key_active(&path) => {
-                engine.stop_key(&path);
-                Ok(None)
-            }
-            // restart from the top
-            Retrigger::Choke => {
-                engine.stop_key(&path);
-                start(&engine)
-            }
-            // layer another copy on top (default)
-            _ => start(&engine),
-        }
+        request.play_file(path.clone(), label, PathBuf::from(path), gain, looped, route, retrigger)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -577,7 +561,7 @@ async fn play_link(
     looped: Option<bool>,
     route: Option<String>,
 ) -> Result<LinkVoice, String> {
-    let engine = state.engine.clone();
+    let engine = state.engine.request(true).map_err(|e| e.to_string())?;
     let gain = gain.unwrap_or(0.85);
     let looped = looped.unwrap_or(false);
     // "both": the call hears it *and* you do, which is what a music player does
@@ -853,7 +837,7 @@ async fn play_online(
     duration: Option<u32>,
     gain: Option<f32>,
 ) -> Result<LinkVoice, String> {
-    let engine = state.engine.clone();
+    let engine = state.engine.request(true).map_err(|e| e.to_string())?;
     let gain = gain.unwrap_or(0.85);
     let cache = track_cache_path(&app, &format!("online:{artist} - {title}"));
     let handle = app.clone();
@@ -867,16 +851,17 @@ async fn play_online(
         let local = saved_file(&artist, &title)
             .or_else(|| cache.clone().filter(|p| audio_core::http::is_complete(p)));
         if let Some(path) = local {
-            let id = engine.play_stream_from(
+            let id = engine.play_file(
                 key.clone(),
                 label.clone(),
                 path.clone(),
                 gain,
                 false,
                 Route::Both,
-                0.0,
+                Retrigger::Layer,
             )
-            .map_err(|e| format!("could not play the cached track: {e}"))?;
+            .map_err(|e| format!("could not play the cached track: {e}"))?
+            .ok_or("Playback cancelled")?;
             return Ok(LinkVoice { id, title: label, buffered_ms: 0 });
         }
 
@@ -1567,7 +1552,7 @@ async fn timeline_play(
     looped: Option<bool>,
     from: Option<f64>,
 ) -> Result<TimelineStatus, String> {
-    let engine = state.engine.clone();
+    let engine = state.engine.request(true).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         engine
             .play_timeline(clips, looped.unwrap_or(false), from.unwrap_or(0.0))

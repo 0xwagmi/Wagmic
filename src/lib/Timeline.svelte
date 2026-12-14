@@ -239,6 +239,7 @@
   function send(command: string, args: Record<string, unknown> = {}) {
     const run = generation;
     commands = commands.then(async () => {
+      if (command !== "timeline_stop" && (run !== generation || disposed)) return;
       await invoke(command, args);
     }).catch(e => {
       if (run !== generation || disposed) return;

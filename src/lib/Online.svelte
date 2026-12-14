@@ -506,11 +506,14 @@ async function startTrack(t: Track) {
       try {
         const r = await invoke<{ id?: number } | number>("play_sound", {
           path: t.path,
+          music: true,
           route: "both",
           retrigger: "choke",
         });
         v = typeof r === "number" ? { id: r } : r;
-      } catch {
+      } catch (e) {
+        if (mine !== seq) return;
+        if (/Playback cancelled|Too many sounds|All \d+ voices/.test(String(e))) throw e;
         local = false; // the file is gone: forget the path and stream it
       }
     }
