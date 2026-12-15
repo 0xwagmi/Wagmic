@@ -2110,6 +2110,13 @@ fn install_panic_hook() {
 pub fn run() {
     install_panic_hook();
     tauri::Builder::default()
+        .on_permission_request(|_, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            match kind {
+                PermissionKind::Camera => PermissionResponse::Deny,
+                _ => PermissionResponse::Default,
+            }
+        })
         // First plugin, as the single-instance plugin requires: a second launch
         // must not create a second engine writing to the same virtual sink.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {

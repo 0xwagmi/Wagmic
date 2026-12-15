@@ -607,18 +607,16 @@
 
   onMount(() => {
     if (!inTauri) return;
-    const media = navigator.mediaDevices;
+    // Use native audio scans only. WebView device monitoring can probe cameras.
     let timer: ReturnType<typeof setTimeout>;
     function scheduleScan() {
       clearTimeout(timer);
       timer = setTimeout(discoverDevices, 500);
     }
-    media?.addEventListener("devicechange", scheduleScan);
     window.addEventListener("focus", scheduleScan);
     document.addEventListener("visibilitychange", scheduleScan);
     return () => {
       clearTimeout(timer);
-      media?.removeEventListener("devicechange", scheduleScan);
       window.removeEventListener("focus", scheduleScan);
       document.removeEventListener("visibilitychange", scheduleScan);
     };
