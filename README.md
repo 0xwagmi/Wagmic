@@ -97,8 +97,16 @@ Ubuntu ships enabled.
 
 ## Pads and hotkeys
 
-Sixteen pads, each with its own sound and an optional global hotkey, bound in Pads →
-Edit pads. On Linux those are X11 grabs, so under a Wayland session they only fire
+Click an empty pad to search the library. Pick a sound or drag it from the
+results onto a pad. Drag between pads to swap assignments, including shortcuts.
+Right-click a filled pad (or use Edit pads) to rename it, change its accent,
+replace the file or set a global shortcut. Clearing a pad releases its shortcut.
+
+Use Ctrl, Alt or Super with a key, or an F-key alone. Existing unsafe shortcuts
+are shown but not activated. If a sound is unavailable, replace it to keep the
+shortcut. Desktop shortcuts use the slot number (1–16), even after a swap.
+
+On Linux global hotkeys are X11 grabs, so under a Wayland session they only fire
 while an X11 window has focus. The way around that is a desktop shortcut at the
 compositor level: point it at
 

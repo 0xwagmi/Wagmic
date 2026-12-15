@@ -233,7 +233,7 @@
       .catch(() => {});
 
     // arm the hotkeys now, rather than the first time the Pads tab is opened
-    void registerHotkeys(readPads());
+    registerHotkeys(true);
     // hotkeys and `wagmify --pad N` both land here, on every tab
     void listen<string>("hotkey", (e) => firePadByAccelerator(e.payload));
     void listen<number>("pad", (e) => firePad(e.payload));
@@ -1536,7 +1536,7 @@
   {:else if view === "online"}
       <!-- Online is mounted above and only hidden, never unmounted -->
   {:else if view === "pads"}
-    <Pads sounds={allLibSounds} play={playPath} />
+    <Pads sounds={allLibSounds} play={playPath} {effects} />
   {:else if view === "timeline"}
     <Timeline bind:this={timeline} bind:playing={timelinePlaying} sounds={allLibSounds} />
   {:else}

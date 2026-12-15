@@ -1889,38 +1889,96 @@ fn cache_clear(app: tauri::AppHandle, state: tauri::State<'_, AppState>, kind: S
 // Global hotkeys
 // ---------------------------------------------------------------------------
 
-/// Replace the set of registered global hotkeys. Returns, for each input, the
-/// canonical accelerator string that was registered, or `""` if it failed.
+/// Check only assigned files, off the UI thread. A library rescan isn't required.
 #[tauri::command]
-fn set_hotkeys(app: tauri::AppHandle, accelerators: Vec<String>) -> Vec<String> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+async fn unavailable_pad_files(paths: Vec<String>) -> Result<Vec<String>, String> {
+    if paths.len() > 16 {
+        return Err("Too many pads".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter(|p| !Path::new(p).is_file())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Reconcile only changed grabs. Keep unrelated shortcuts live during edits.
+#[tauri::command]
+fn set_hotkeys(app: tauri::AppHandle, accelerators: Vec<String>) -> Result<Vec<String>, String> {
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+    static ACTIVE: std::sync::Mutex<Vec<Shortcut>> = std::sync::Mutex::new(Vec::new());
     let gs = app.global_shortcut();
-    let _ = gs.unregister_all();
-    accelerators
-        .into_iter()
-        .map(|acc| {
-            let acc = acc.trim();
-            if acc.is_empty() {
-                return String::new();
-            }
-            match acc.parse::<Shortcut>() {
-                Ok(sc) => {
-                    let canonical = sc.to_string();
-                    match gs.register(sc) {
-                        Ok(()) => {
-                            log::info!("hotkey {canonical} registered");
-                            canonical
-                        }
-                        Err(e) => {
-                            log::warn!("hotkey {acc} rejected: {e}");
-                            String::new()
-                        }
-                    }
-                }
-                Err(_) => String::new(),
-            }
+    let mut active = ACTIVE.lock().map_err(|_| "Shortcut state unavailable")?;
+    let requested: Vec<_> = accelerators
+        .iter()
+        .map(|s| {
+            s.parse::<Shortcut>().ok().filter(|sc| {
+                sc.mods
+                    .intersects(Modifiers::CONTROL | Modifiers::SUPER | Modifiers::ALT)
+                    || matches!(
+                        sc.key,
+                        Code::F1
+                            | Code::F2
+                            | Code::F3
+                            | Code::F4
+                            | Code::F5
+                            | Code::F6
+                            | Code::F7
+                            | Code::F8
+                            | Code::F9
+                            | Code::F10
+                            | Code::F11
+                            | Code::F12
+                            | Code::F13
+                            | Code::F14
+                            | Code::F15
+                            | Code::F16
+                            | Code::F17
+                            | Code::F18
+                            | Code::F19
+                            | Code::F20
+                            | Code::F21
+                            | Code::F22
+                            | Code::F23
+                            | Code::F24
+                    )
+            })
         })
-        .collect()
+        .collect();
+    let mut failed = false;
+    active.retain(|sc| {
+        if requested.contains(&Some(*sc)) {
+            return true;
+        }
+        let keep = gs.unregister(*sc).is_err();
+        failed |= keep;
+        keep
+    });
+    if failed {
+        return Err("Could not release an old shortcut. Retry or restart Wagmify.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    Ok(requested
+        .into_iter()
+        .map(|item| {
+            let Some(sc) = item else {
+                return "!invalid".into();
+            };
+            if !seen.insert(sc.id()) {
+                return "!duplicate".into();
+            }
+            if !active.contains(&sc) {
+                if gs.register(sc).is_err() {
+                    return "!occupied".into();
+                }
+                active.push(sc);
+            }
+            sc.to_string()
+        })
+        .collect())
 }
 
 /// A pad index requested on the command line, waiting for the UI to ask.
@@ -1938,7 +1996,7 @@ fn pad_from_args(argv: &[String]) -> Option<usize> {
             continue;
         };
         let n: usize = raw.trim().parse().ok()?;
-        if (1..=64).contains(&n) {
+        if (1..=16).contains(&n) {
             return Some(n - 1);
         }
     }
@@ -2219,6 +2277,7 @@ pub fn run() {
             import_file,
             import_url,
             clear_cache,
+            unavailable_pad_files,
             set_hotkeys,
         ])
         .run(tauri::generate_context!())

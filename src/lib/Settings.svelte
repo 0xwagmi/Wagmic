@@ -77,7 +77,7 @@
 
   import { Cog, Headphones, Mic, Repeat, Folder, Link2, Search, X, ListMusic } from "$lib/icons";
   import { getVersion } from "@tauri-apps/api/app";
-  import { readPads } from "$lib/pads";
+  import { pads } from "$lib/pads";
 
   export let page = "General";
   export let processing: boolean;
@@ -94,7 +94,7 @@
   let draftKey = "";
   let draftUser = "";
   let dirty = false;
-  let assigned: ReturnType<typeof readPads> = [];
+  $: assigned = $pads.filter(p => p.hotkey);
 
   const pages = [
     { name: "General", icon: Cog, terms: "startup open launch compact list grid library density layout" },
@@ -146,7 +146,6 @@
   }
 
   onMount(() => {
-    assigned = readPads().filter(p => p.hotkey);
     void readUsage();
     void getVersion().then(v => version = v).catch(() => {});
   });
@@ -262,7 +261,7 @@
       <section><h2>Pad hotkeys</h2>
         {#each assigned as pad}
           <div class="binding">{pad.name || "Pad " + pad.id}
-            {#if pad.error || assigned.some(p => p !== pad && p.hotkey.toLowerCase() === pad.hotkey.toLowerCase())}Check binding{/if}
+            {#if pad.error}{pad.error}{/if}
             <kbd>{pad.hotkey}</kbd>
           </div>
         {:else}<p class="muted">No hotkeys assigned yet.</p>{/each}
