@@ -82,6 +82,7 @@ timestamps and recovery time. Do not attach private audio to bug reports.
 | Run | Procedure | Acceptance |
 | --- | --- | --- |
 | Wired | Speak with mic, monitor, then Hear myself. Toggle off while sound effects continue. | Peer hears one voice; self-monitoring only when enabled. No feedback or clipping. |
+| Hot-plug discovery | With all active routes healthy, attach a different headset. Check the toolbar and Settings device menus. Unplug and reconnect while a menu stays open, then repeat after minimizing. | New inputs and outputs appear without restarting, within a scan after the OS exposes them. Removed entries disappear. Existing routes and playback stay untouched. |
 | USB | During music and a looping timeline unplug/replug mic, then output, separately. Try Keep off and manual reconnect. | Unaffected route continues. Offline state is accurate; no fallback to a different device. Keep off survives retries. |
 | Bluetooth | Disconnect/reconnect headset, switch stereo to headset mode and back. | No stuck output, wrong pitch or surprise mic activation. Document OS profile limitations. |
 | Format changes | Test mono input, 44.1/48 kHz and a different monitor rate. | Correct duration, pitch and channel placement; unsupported combinations fail visibly. |

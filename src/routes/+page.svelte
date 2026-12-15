@@ -573,16 +573,56 @@
     selected = (keepSelection && prev && findFolder(folders, prev)) || folders[0] || null;
   }
 
-  async function refreshDevices() {
-    const [status, d] = await Promise.all([
-      invoke<MicStatus>("virtual_mic_status"),
-      invoke<{ outputs: Device[]; inputs: Device[]; nodes: Node[] }>("list_devices"),
-    ]);
-    mic = status;
-    nodes = d.nodes;
-    outputs = d.outputs;
-    inputs = d.inputs;
+  // Discovery only: never open a stream or change the user's routing here.
+  // Serialize slow native scans, coalescing bursts into one trailing scan.
+  let scanning: Promise<void> | undefined;
+  let queued: Promise<void> | undefined;
+  function scanDevices(): Promise<void> {
+    if (scanning) {
+      return queued ??= scanning.catch(() => {}).then(() => {
+        queued = undefined;
+        return scanDevices();
+      });
+    }
+    scanning = invoke<{ outputs: Device[]; inputs: Device[]; nodes: Node[] }>("list_devices")
+      .then(d => {
+        nodes = d.nodes;
+        outputs = d.outputs;
+        inputs = d.inputs;
+      })
+      .finally(() => { scanning = undefined; });
+    return scanning;
   }
+
+  async function refreshDevices() {
+    const [status] = await Promise.all([invoke<MicStatus>("virtual_mic_status"), scanDevices()]);
+    mic = status;
+  }
+
+  function discoverDevices() {
+    if (inTauri && !document.hidden) void scanDevices().catch(() => {
+      // Keep the last good list while the OS is reconfiguring audio.
+    });
+  }
+
+  onMount(() => {
+    if (!inTauri) return;
+    const media = navigator.mediaDevices;
+    let timer: ReturnType<typeof setTimeout>;
+    function scheduleScan() {
+      clearTimeout(timer);
+      timer = setTimeout(discoverDevices, 500);
+    }
+    media?.addEventListener("devicechange", scheduleScan);
+    window.addEventListener("focus", scheduleScan);
+    document.addEventListener("visibilitychange", scheduleScan);
+    return () => {
+      clearTimeout(timer);
+      media?.removeEventListener("devicechange", scheduleScan);
+      window.removeEventListener("focus", scheduleScan);
+      document.removeEventListener("visibilitychange", scheduleScan);
+    };
+  });
 
   async function addFolder() {
     const picked = await open({ directory: true, multiple: true });
@@ -1244,7 +1284,7 @@
         Send to
         <Select
           value={outputReady ? target : ""}
-          options={sinkOpts}
+          options={sinkOpts} refreshOptions={discoverDevices}
           onchange={(v) => {
             void changeDevice(() => setTarget(v));
           }}
@@ -1259,7 +1299,7 @@
         <Select
           value={monitorOn ? monitorTarget : ""}
           placeholder="Choose output"
-          options={monitorOpts}
+          options={monitorOpts} refreshOptions={discoverDevices}
           onchange={(v) => {
             void changeDevice(() => setMonitor(true, v));
           }}
@@ -1274,7 +1314,7 @@
       {#if micMix || chooseMic}
         <Select
           value={micMix ? micSource : ""}
-          options={sourceOpts}
+          options={sourceOpts} refreshOptions={discoverDevices}
           onchange={(v) => {
             void changeDevice(() => setMic(!!v, v));
           }}
@@ -1554,12 +1594,12 @@
           <button class="ghost" disabled={deviceBusy} onclick={() => changeDevice(() => setMonitor(false, monitorTarget))}>Keep monitor off</button>
         {/if}
         <div class="pref">Call output
-          <Select title="Call output" options={sinkOpts} value={outputReady ? target : ""} width="210px" onchange={v => changeDevice(() => setTarget(v))} />
+          <Select title="Call output" options={sinkOpts} refreshOptions={discoverDevices} value={outputReady ? target : ""} width="210px" onchange={v => changeDevice(() => setTarget(v))} />
         </div>
         <button class="pref" disabled={deviceBusy} role="switch" aria-checked={monitorOn}
           onclick={() => changeDevice(() => setMonitor(!monitorOn, monitorTarget))}>Monitor playback<i></i></button>
         <div class="pref">Headphones
-          <Select title="Headphones"  options={monitorOpts} value={monitorTarget} width="210px" onchange={v => changeDevice(() => setMonitor(true, v))} />
+          <Select title="Headphones"  options={monitorOpts} refreshOptions={discoverDevices} value={monitorTarget} width="210px" onchange={v => changeDevice(() => setMonitor(true, v))} />
         </div>
         <div class="pref">
           <button class="ghost" disabled={deviceBusy} onclick={() => changeDevice(reconnect)}>Reconnect devices</button>
@@ -1575,7 +1615,7 @@
         <button class="pref" disabled={deviceBusy} role="switch" aria-checked={micMix}
           onclick={() => changeDevice(() => setMic(!micMix, micSource || preferredSource()))}>Mix microphone into call<i></i></button>
         <div class="pref">Input device
-          <Select title="Input device"  options={sourceOpts} value={micSource} width="210px" onchange={v => changeDevice(() => setMic(!!v, v))} />
+          <Select title="Input device"  options={sourceOpts} refreshOptions={discoverDevices} value={micSource} width="210px" onchange={v => changeDevice(() => setMic(!!v, v))} />
         </div>
         <label class="pref">Input gain
           <input disabled={deviceBusy || !micMix} type="range" min="0" max="2" step=".01" value={micGain}

@@ -10,6 +10,17 @@
   export let width = "190px";
   export let onchange: (v: string) => void = () => {};
 
+  export let refreshOptions: (() => void) | undefined = undefined;
+
+  // Some desktop webviews don't deliver devicechange without capture permission.
+  // Scan only while a device menu is open, including when opened by keyboard.
+  function watchOptions(_menu: HTMLUListElement) {
+    if (!refreshOptions) return;
+    refreshOptions();
+    const timer = setInterval(refreshOptions, 2500);
+    return { destroy: () => clearInterval(timer) };
+  }
+
   let open = false;
   let root: HTMLDivElement;
 
@@ -37,7 +48,7 @@
     <span class="chev"><ChevronDown size={13} /></span>
   </button>
   {#if open}
-    <ul class="menu">
+    <ul class="menu" use:watchOptions>
       {#each options as o (o.value)}
         <li>
           <button
