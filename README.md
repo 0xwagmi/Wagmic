@@ -9,7 +9,7 @@
 <p align="center">
   <img alt="status" src="https://img.shields.io/badge/status-early%20alpha-orange" />
   <img alt="audio" src="https://img.shields.io/badge/audio-Linux%20(PipeWire)-informational" />
-  <img alt="license" src="https://img.shields.io/badge/license-MIT-blue" />
+  <img alt="source license" src="https://img.shields.io/badge/source-MIT-blue" />
 </p>
 
 Wagmify plays audio into a virtual microphone, so everyone in the call hears it as
@@ -35,6 +35,17 @@ a new version is out, once.
 > **Early alpha.** The Linux / PipeWire path is what I run and test. Windows and
 > macOS build and have a `cpal` backend, but their audio has not been tested on real
 > hardware yet, so treat them as unfinished.
+
+## Source and official downloads
+
+Building this repository gives you **Wagmify Free**. The public source and
+GitHub-generated source archives are MIT-licensed. They do not contain Pro code.
+
+[Official releases](https://github.com/0xwagmi/Wagmify/releases) also host
+installers. Releases labelled **Unified** combine Free and optional proprietary
+Pro features in one app. Free requires no account or purchase. The MIT license
+does not cover the proprietary additions. If you want only the open-source
+edition, build from source instead of installing a Unified release.
 
 ## Platforms
 
@@ -143,11 +154,11 @@ cargo test --workspace     # engine, cache, matching, presence, updates
 npm run check              # svelte-check
 ```
 
-Releases are cut by CI from a tag, never by hand. Bumping the version, tagging and
-pushing `vX.Y.Z` builds Linux, Windows and macOS, runs the tests, checks that the tag
-matches the app version, and attaches the installers plus `SHA256SUMS`. `0.x` tags
-are published as pre-releases.
+Public CI checks the open-source edition only. Unified installers are built
+separately and reviewed before publication. The public tag identifies the Free
+source, not all the code in the Unified installer. Verify downloads against
+`SHA256SUMS` on the release page.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The interface and icon art are part of the repository.
+Public source: MIT, see [LICENSE](LICENSE). The interface and icon art are part of the repository.
