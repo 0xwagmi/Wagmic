@@ -31,13 +31,26 @@ pub struct OnlineTrack {
     pub source: String,
 }
 
+// Never send reqwest errors over IPC: URLs can include search terms and API keys.
+fn request_error(error: reqwest::Error) -> String {
+    match error.status().map(|status| status.as_u16()) {
+        Some(429) => "online:busy",
+        Some(401 | 403) => "online:denied",
+        Some(408 | 504) => "online:timeout",
+        _ if error.is_timeout() => "online:timeout",
+        _ if error.is_connect() => "online:connection",
+        _ => "online:unavailable",
+    }
+    .into()
+}
+
 fn client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(12))
         .connect_timeout(Duration::from_secs(6))
         .user_agent("Wagmify")
         .build()
-        .map_err(|e| format!("http client: {e}"))
+        .map_err(request_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -88,11 +101,11 @@ fn deezer(url: &str) -> Result<Vec<OnlineTrack>, String> {
         .get(url)
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not reach the charts: {e}"))?
+        .map_err(request_error)?
         .text()
-        .map_err(|e| format!("could not read the chart response: {e}"))?;
+        .map_err(request_error)?;
     let body: DzEnvelope<DzTrack> = serde_json::from_str(&text)
-        .map_err(|e| format!("unexpected chart response: {e}"))?;
+        .map_err(|_| "online:response".to_owned())?;
     Ok(body.data.into_iter().map(OnlineTrack::from).collect())
 }
 
@@ -146,11 +159,11 @@ fn itunes(query: &str, limit: u32) -> Result<Vec<OnlineTrack>, String> {
         ))
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not reach the music search: {e}"))?
+        .map_err(request_error)?
         .text()
-        .map_err(|e| format!("could not read the search response: {e}"))?;
+        .map_err(request_error)?;
     let body: ItEnvelope = serde_json::from_str(&text)
-        .map_err(|e| format!("unexpected search response: {e}"))?;
+        .map_err(|_| "online:response".to_owned())?;
     Ok(body
         .results
         .into_iter()
@@ -171,6 +184,7 @@ fn itunes(query: &str, limit: u32) -> Result<Vec<OnlineTrack>, String> {
 
 #[derive(Deserialize)]
 struct LfEnvelope {
+    error: Option<u32>,
     #[serde(default)]
     lovedtracks: Option<LfTracks>,
     #[serde(default)]
@@ -234,11 +248,21 @@ fn lastfm(method: &str, extra: &str, api_key: &str) -> Result<Vec<OnlineTrack>, 
         .get(url)
         .send()
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not reach Last.fm: {e}"))?
+        .map_err(request_error)?
         .text()
-        .map_err(|e| format!("unexpected Last.fm response: {e}"))?;
-    let env: LfEnvelope = serde_json::from_str(&raw)
-        .map_err(|_| "Last.fm rejected that API key or user".to_string())?;
+        .map_err(request_error)?;
+    parse_lastfm(&raw)
+}
+
+fn parse_lastfm(raw: &str) -> Result<Vec<OnlineTrack>, String> {
+    let env: LfEnvelope = serde_json::from_str(raw).map_err(|_| "online:response".to_owned())?;
+    match env.error {
+        Some(10 | 26) => return Err("online:denied".into()),
+        Some(29) => return Err("online:busy".into()),
+        Some(6) => return Err("online:not-found".into()),
+        Some(_) => return Err("online:unavailable".into()),
+        None => {}
+    }
     let list = env
         .lovedtracks
         .or(env.toptracks)
@@ -268,6 +292,22 @@ pub fn tag_station(tag: &str, api_key: &str) -> Result<Vec<OnlineTrack>, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_never_expose_request_details() {
+        let err = reqwest::blocking::Client::new()
+            .get("http://[invalid]?api_key=secret")
+            .build()
+            .unwrap_err();
+        assert_eq!(request_error(err), "online:unavailable");
+        for (raw, code) in [
+            (r#"{"error":10,"message":"api_key=secret"}"#, "online:denied"),
+            (r#"{"error":29}"#, "online:busy"),
+            ("<html>secret", "online:response"),
+        ] {
+            assert_eq!(parse_lastfm(raw).err().as_deref(), Some(code));
+        }
+    }
 
     #[test]
     fn urlencodes_spaces_and_symbols() {

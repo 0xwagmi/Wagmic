@@ -105,9 +105,9 @@
   let loading = true;
   let error = "";
   let errorHint = "";
-  let errorFix: "settings" | "" = "";
+  let errorFix: "retry" | "settings" | "" = "";
 
-  function fail(text: string, hint = "", fix: "settings" | "" = "") {
+  function fail(text: string, hint = "", fix: "retry" | "settings" | "" = "") {
     error = text;
     errorHint = hint;
     errorFix = fix;
@@ -346,15 +346,42 @@ function remember(t: Track) {
   }
 }
 
-function failure(e: unknown): string {
-  const msg = String(e);
-  if (msg.includes("invoke") || msg.includes("__TAURI")) {
-    return "This is the browser preview. The player only runs inside Wagmify.";
+let requestId = 0;
+
+// Only display our own copy, even when a plugin returns raw stderr or a URL.
+function failure(e: unknown, action: "charts" | "search" | "lastfm" | "play" | "save" | "remove") {
+  const code = String(e);
+  const titles = {
+    charts: "Couldn't load trending tracks.",
+    search: "Couldn't load search results.",
+    lastfm: "Couldn't load tracks from Last.fm.",
+    play: "Couldn't play this track.",
+    save: "Couldn't save this track.",
+    remove: "Couldn't remove this track.",
+  };
+  const title = titles[action];
+  if (action === "remove") return fail(title, "Check the file permissions and try again.");
+  if (action === "lastfm" && (code === "online:denied" || code === "online:not-found")) {
+    return fail(title, "Check your Last.fm username and API key in Settings.", "settings");
   }
-  return msg.replace(/^Error:\s*/, "");
+  const retry = action === "play" || action === "save" ? "" : "retry";
+  if (code === "online:busy" || /rate.limit|\b429\b/i.test(code))
+    return fail(title, "Too many requests. Wait a minute and try again.", retry);
+  if (code === "online:timeout" || /timed? out/i.test(code))
+    return fail(title, "The service took too long to respond.", retry);
+  if (code === "online:connection" || /error sending request|could not reach|network is unreachable/i.test(code))
+    return fail(title, "Check your internet connection and try again.", retry);
+  if (code.startsWith("@cookies@")) return fail(title, "The site requires sign-in. Try another track.");
+  if (code.startsWith("@update@")) return fail(title, "Update yt-dlp and try again.");
+  if (/Too many sounds|All \d+ voices/.test(code)) return fail(title, "Stop another sound and try again.");
+  if (/private|region-locked|no longer available/i.test(code)) return fail(title, "This track is unavailable. Try another one.");
+  if (action === "save") return fail(title, "Check your connection and available disk space.");
+  if (action === "play") return fail(title, "Try again or choose another track.");
+  fail(title, "The music service may be temporarily unavailable.", retry);
 }
 
 async function open(c: Collection) {
+  const id = ++requestId;
   collection = c;
   searchActive = false;
   clearError();
@@ -365,6 +392,7 @@ async function open(c: Collection) {
   }
   if (c.kind === "saved") {
     await refreshSaved();
+    if (id !== requestId) return;
     rows = saved;
     loading = false;
     return;
@@ -397,20 +425,23 @@ async function open(c: Collection) {
   }
   loading = true;
   try {
-    rows =
+    const result =
       c.kind === "trending"
         ? await invoke<Track[]>("online_charts", { limit: 40 })
         : c.kind === "loved"
           ? await invoke<Track[]>("online_loved", { user: lfUser, apiKey: lfKey })
           : await invoke<Track[]>("online_tag", { tag: c.tag, apiKey: lfKey });
+    if (id !== requestId) return;
+    rows = result;
     if (!rows.length) {
       fail("Nothing came back for that.", "The list is private, or you haven't loved anything yet.");
     }
   } catch (e) {
-    error = failure(e);
+    if (id !== requestId) return;
+    failure(e, c.kind === "trending" ? "charts" : "lastfm");
     rows = [];
   } finally {
-    loading = false;
+    if (id === requestId) loading = false;
   }
 }
 
@@ -420,17 +451,21 @@ async function runSearch() {
   if (!inTauri) return;
   loading = true;
   clearError();
+  const id = ++requestId;
   searchActive = true;
   try {
-    rows = await invoke<Track[]>("online_search", { query: q, limit: 40 });
+    const result = await invoke<Track[]>("online_search", { query: q, limit: 40 });
+    if (id !== requestId) return;
+    rows = result;
     if (!rows.length) {
       fail("No match for that.", "Try a shorter search.");
     }
   } catch (e) {
-    error = failure(e);
+    if (id !== requestId) return;
+    failure(e, "search");
     rows = [];
   } finally {
-    loading = false;
+    if (id === requestId) loading = false;
   }
 }
 
@@ -539,7 +574,7 @@ async function startTrack(t: Track) {
     clearError();
   } catch (e) {
     if (mine === seq) {
-      error = failure(e);
+      failure(e, "play");
       voiceId = null;
       if (!requested) qIndex = -1;
     }
@@ -656,7 +691,7 @@ async function save(t: Track) {
     onChanged();
     setTimeout(() => (notice = ""), 3000);
   } catch (e) {
-    error = failure(e);
+    failure(e, "save");
   } finally {
     savingKey = null;
   }
@@ -781,7 +816,7 @@ async function removeSaved(t: Track): Promise<boolean> {
     try {
       await invoke("unsave_online", { path });
     } catch (e) {
-      error = failure(e);
+      failure(e, "remove");
       return false;
     }
   }
@@ -951,11 +986,13 @@ onDestroy(() => {
     {/if}
 
     {#if error}
-      <div class="empty">
+      <div class="empty" role="alert">
         <CatMark size={68} />
         <p class="empty-title">{error}</p>
         {#if errorHint}<p class="empty-hint">{errorHint}</p>{/if}
-        {#if errorFix === "settings"}
+        {#if errorFix === "retry"}
+          <button class="ghost" onclick={() => searchActive ? runSearch() : open(collection)}>Try again</button>
+        {:else if errorFix === "settings"}
           <button class="ghost" onclick={() => onSettings()}>Open Settings</button>
         {/if}
       </div>
