@@ -1,8 +1,12 @@
 <p align="center">
-  <img src="static/icon.png" width="140" height="140" alt="Wagmify" />
+  <img src="static/icon.png" width="140" height="140" alt="Wagmic" />
 </p>
 
-<h1 align="center">Wagmify</h1>
+<h1 align="center">Wagmic</h1>
+
+<p align="center"><strong>Wagmify is now Wagmic.</strong> Your mic. Your sound.</p>
+
+Releases through v0.3.0 still use the Wagmify name. The desktop command remains `wagmify`.
 
 <p align="center"><em>Soundboard and music player that Discord hears as your microphone.</em></p>
 
@@ -12,7 +16,7 @@
   <img alt="source license" src="https://img.shields.io/badge/source-MIT-blue" />
 </p>
 
-Wagmify plays audio into a virtual microphone, so everyone in the call hears it as
+Wagmic plays audio into a virtual microphone, so everyone in the call hears it as
 your voice. Your own mic still works at the same time: talk and fire a sound effect
 over yourself, and nobody needs to know which came from where.
 
@@ -38,7 +42,7 @@ a new version is out, once.
 
 ## Source and official downloads
 
-Building this repository gives you **Wagmify Free**. The public source and
+Building this repository gives you **Wagmic Free**. The public source and
 GitHub-generated source archives are MIT-licensed. They do not contain Pro code.
 
 [Official releases](https://github.com/0xwagmi/Wagmify/releases) also host
@@ -56,7 +60,7 @@ edition, build from source instead of installing a Unified release.
 | macOS | yes | `cpal` (CoreAudio) | you install BlackHole |
 
 Every OS needs a virtual cable for this to work, and only Linux lets a program
-create one. On Windows and macOS you install the free driver once, Wagmify finds it
+create one. On Windows and macOS you install the free driver once, Wagmic finds it
 and routes to it. The Discord side is one setting: pick the virtual device as your
 input, and turn off Noise Suppression, Echo Cancellation and Automatic Gain, which
 would otherwise chew up the audio. Per-platform details are in
@@ -74,11 +78,11 @@ It downloads the `.deb` from the newest release, checks it against `SHA256SUMS`,
 puts the binary, icons and menu entry in `~/.local`. `--version v0.2.0` pins a
 release; `--appimage` uses the AppImage instead, which is what you want off Debian.
 
-Windows: take `Wagmify_<version>_x64-setup.exe` from the releases page.
+Windows: take `Wagmic_<version>_x64-setup.exe` from the releases page.
 
-macOS (experimental): open the universal DMG and drag Wagmify to Applications.
+macOS (experimental): open the universal DMG and drag Wagmic to Applications.
 Install [BlackHole 2ch](https://existential.audio/blackhole/) and select it
-as Wagmify's output and Discord's input. Allow microphone access to mix in
+as Wagmic's output and Discord's input. Allow microphone access to mix in
 your voice. This build is ad-hoc signed, not notarized by Apple, and may
 be blocked by Gatekeeper.
 
@@ -93,7 +97,7 @@ npm run tauri dev        # development window, rebuilds on save
 `./scripts/uninstall.sh` removes it again, `--purge` takes the settings and
 downloaded tools with it.
 
-Closing the window leaves Wagmify in the tray, since a soundboard is most useful
+Closing the window leaves Wagmic in the tray, since a soundboard is most useful
 while its window is shut. On GNOME the tray needs the AppIndicator extension, which
 Ubuntu ships enabled.
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Wagmify",
+  "productName": "Wagmic",
   "version": "0.3.0",
   "identifier": "com.wagmify.soundboard",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Wagmify",
+        "title": "Wagmic",
         "width": 900,
         "height": 700
       }
@@ -35,7 +35,7 @@
     "homepage": "https://wagmic.com",
     "category": "Music",
     "shortDescription": "Play sounds through a virtual microphone in Discord",
-    "longDescription": "Wagmify mixes sound effects and music into a virtual microphone so Discord hears them as your voice, while your real microphone is mixed in so you can keep talking. Library, hotkey pads, a timeline arranger and file/video/link import.",
+    "longDescription": "Wagmic mixes sound effects and music into a virtual microphone so Discord hears them as your voice, while your real microphone is mixed in so you can keep talking. Library, hotkey pads, a timeline arranger and file/video/link import.",
     "linux": {
       "deb": {
         "depends": [

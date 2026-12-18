@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>com.wagmify.soundboard</id>
-  <name>Wagmify</name>
+  <name>Wagmic</name>
   <summary>Play sounds through a virtual microphone in Discord</summary>
 
   <metadata_license>MIT</metadata_license>
@@ -9,7 +9,7 @@
 
   <description>
     <p>
-      Wagmify is a soundboard that mixes sound effects and music into a virtual
+      Wagmic is a soundboard that mixes sound effects and music into a virtual
       microphone, so Discord (or any other voice app) hears them as your voice.
       Your real microphone is mixed in as well, so you can keep talking.
     </p>

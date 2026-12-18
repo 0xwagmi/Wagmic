@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Install Wagmify into your user account (no sudo, no root files touched).
+# Install Wagmic into your user account (no sudo, no root files touched).
 #
 #   ./scripts/install.sh              # build the app and install it
 #   ./scripts/install.sh --prefix DIR # install somewhere else (default ~/.local)
@@ -47,7 +47,7 @@ install_desktop_entry() {
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Wagmify
+Name=Wagmic
 GenericName=Soundboard
 Comment=Play sounds through a virtual microphone in Discord
 Exec=$exec_path
@@ -105,8 +105,8 @@ install_desktop_entry "$BIN"
 refresh_caches
 
 echo
-ok "Wagmify is installed"
-echo "  launch it with: wagmify        (or find \"Wagmify\" in your application menu)"
+ok "Wagmic is installed"
+echo "  launch it with: wagmify        (or find \"Wagmic\" in your application menu)"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "  note: $BIN_DIR is not on your PATH — add it to use the command" ;;

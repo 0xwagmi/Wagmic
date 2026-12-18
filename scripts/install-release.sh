@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Install a *released* Wagmify into your user account — no sudo, no Rust/Node
+# Install a *released* Wagmic into your user account — no sudo, no Rust/Node
 # toolchain, nothing written outside $PREFIX (default ~/.local).
 #
 #   ./install-release.sh                 # latest release, user-level
@@ -47,12 +47,12 @@ banner() {
   # are dynamic; the artwork is pre-aligned so it cannot drift.
   local art=(
     "⠀⠀⠠⠤⠀⢀⣿⡀"
-    "⠀⠀⠐⠀⠐⠀⠀⢀⣾⣿⡇⠀⠀⠀⠀⠀⢀⣼⡇       ██╗    ██╗ █████╗  ██████╗ ███╗   ███╗██╗███████╗██╗   ██╗"
-    "⠀⠀⠀⠀⠀⠀⠀⣸⣿⣿⣿⠀⠀⠀⠀⣴⣿⣿⠇       ██║    ██║██╔══██╗██╔════╝ ████╗ ████║██║██╔════╝╚██╗ ██╔╝"
-    "⠀⠀⠀⠀⠀⠀⢠⣿⣿⣿⣇⠀⠀⢀⣾⣿⣿⣿        ██║ █╗ ██║███████║██║  ███╗██╔████╔██║██║█████╗   ╚████╔╝"
-    "⠀⠀⠀⠀⠀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠀⠀⠐⠀⡀   ██║███╗██║██╔══██║██║   ██║██║╚██╔╝██║██║██╔══╝    ╚██╔╝"
-    "⠀⠀⠀⠀⢰⡿⠉⠀⡜⣿⣿⣿⡿⠿⢿⣿⣿⡃⠀⠀⠂⠄⠀   ╚███╔███╔╝██║  ██║╚██████╔╝██║ ╚═╝ ██║██║██║        ██║"
-    "⠀⠀⠒⠒⠸⣿⣄⡘⣃⣿⣿⡟⢰⠃⠀⢹⣿⡇         ╚══╝╚══╝ ╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝╚═╝        ╚═╝"
+    "⠀⠀⠐⠀⠐⠀⠀⢀⣾⣿⡇⠀⠀⠀⠀⠀⢀⣼⡇       ██╗    ██╗ █████╗  ██████╗ ███╗   ███╗██╗ ██████╗"
+    "⠀⠀⠀⠀⠀⠀⠀⣸⣿⣿⣿⠀⠀⠀⠀⣴⣿⣿⠇       ██║    ██║██╔══██╗██╔════╝ ████╗ ████║██║██╔════╝"
+    "⠀⠀⠀⠀⠀⠀⢠⣿⣿⣿⣇⠀⠀⢀⣾⣿⣿⣿        ██║ █╗ ██║███████║██║  ███╗██╔████╔██║██║██║"
+    "⠀⠀⠀⠀⠀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠀⠀⠐⠀⡀   ██║███╗██║██╔══██║██║   ██║██║╚██╔╝██║██║██║"
+    "⠀⠀⠀⠀⢰⡿⠉⠀⡜⣿⣿⣿⡿⠿⢿⣿⣿⡃⠀⠀⠂⠄⠀   ╚███╔███╔╝██║  ██║╚██████╔╝██║ ╚═╝ ██║██║╚██████╗"
+    "⠀⠀⠒⠒⠸⣿⣄⡘⣃⣿⣿⡟⢰⠃⠀⢹⣿⡇         ╚══╝╚══╝ ╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝ ╚═════╝"
     "⠀⠀⠚⠉⠀⠊⠻⣿⣿⣿⣿⣿⣮⣤⣤⣿⡟⠁⠘⠠⠁"
   )
   local line
@@ -109,15 +109,21 @@ case "$arch" in
   *) die "no prebuilt release for '$arch' yet (only x86_64)" ;;
 esac
 
+# Historical releases keep their original signed-off filenames.
+brand=Wagmic
+case "${VERSION#v}" in
+  0.[0-3].*) brand=Wagmify ;;
+esac
+
 use_deb=1
 if [ "$FORCE_APPIMAGE" = "1" ] || ! command -v dpkg-deb >/dev/null; then
   use_deb=0
 fi
 
 if [ "$use_deb" = "1" ]; then
-  artifact="Wagmify_${VERSION#v}_${suffix}.deb"
+  artifact="${brand}_${VERSION#v}_${suffix}.deb"
 else
-  artifact="Wagmify_${VERSION#v}_${suffix}.AppImage"
+  artifact="${brand}_${VERSION#v}_${suffix}.AppImage"
 fi
 
 # Keep logs and CI output plain: artwork only when a human is watching.
@@ -179,7 +185,7 @@ cat >"$APP_DIR/wagmify.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Wagmify
+Name=$brand
 GenericName=Soundboard
 Comment=Play sounds through a virtual microphone in Discord
 Exec=$BIN
@@ -199,8 +205,8 @@ command -v gtk-update-icon-cache >/dev/null && \
   gtk-update-icon-cache -q -t -f "$ICON_ROOT" >/dev/null 2>&1 || true
 
 echo
-ok "Wagmify $VERSION installed (user-level, no root)"
-echo "  launch:    wagmify        (or \"Wagmify\" in the application menu)"
+ok "$brand $VERSION installed (user-level, no root)"
+echo "  launch:    wagmify        (or \"$brand\" in the application menu)"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on your PATH — add: export PATH=\"$BIN_DIR:\$PATH\"" ;;

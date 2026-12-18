@@ -234,7 +234,7 @@ impl CacheHandle {
         use std::sync::atomic::Ordering;
         let Ok(client) = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(30))
-            .user_agent("Wagmify")
+            .user_agent("Wagmic")
             .build()
         else {
             return;
@@ -288,7 +288,7 @@ impl HttpSource {
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(8))
             // these CDNs dislike a missing UA
-            .user_agent("Wagmify")
+            .user_agent("Wagmic")
             .build()
             .context("http client")?;
 

@@ -216,14 +216,14 @@
       <p class="muted">Checking…</p>
     {:else if !mic.can_manage}
       <p class="muted">
-        Wagmify can't create a virtual microphone on this platform. Install
+        Wagmic can't create a virtual microphone on this platform. Install
         <b>VB-CABLE</b> (Windows) or <b>BlackHole</b> (macOS), then choose
         <code>CABLE Input</code> / <code>BlackHole 2ch</code> as the output.
       </p>
     {:else}
       <p class="muted">
         {#if mic.present}Running{:else}Not running{/if} ·
-        {#if mic.persistent}persists across restarts{:else}temporary (stops with Wagmify){/if}.<br />
+        {#if mic.persistent}persists across restarts{:else}temporary (stops with Wagmic){/if}.<br />
         Discord should use <b>{mic.source}</b> as its input device.
       </p>
       <div class="row">
@@ -240,7 +240,7 @@
         {#if helpMic}
           <p class="muted">
             Keeping it writes a PipeWire config, so the mic exists from login on and Discord always
-            has a valid input, even with Wagmify closed. Removing it takes effect when PipeWire
+            has a valid input, even with Wagmic closed. Removing it takes effect when PipeWire
             restarts.
           </p>
         {/if}
@@ -328,7 +328,7 @@
       <p class="muted">Discord is closed, so nothing is showing. It appears once Discord is open.</p>
     {:else if helpDiscord}
       <p class="muted">
-        Your Discord profile shows the track you are playing. Wagmify talks to Discord on this
+        Your Discord profile shows the track you are playing. Wagmic talks to Discord on this
         machine only. No account is linked and nothing is sent anywhere else.
       </p>
     {/if}
@@ -355,7 +355,7 @@
         > and paste it here. Only the <em>API key</em> is needed, not the shared secret.
       </p>
       <p class="muted small">
-        The key sits in its own scrambled file in Wagmify's folder, not in your settings. There is no
+        The key sits in its own scrambled file in Wagmic's folder, not in your settings. There is no
         system keyring yet, so treat it like any other secret on this machine.
       </p>
     {/if}
@@ -436,7 +436,7 @@
       <section>
     <h2>About</h2>
     <p class="muted">
-      <b>Wagmify Soundboard</b>, {version || "desktop"}.<br />
+      <b>Wagmic Soundboard</b>, {version || "desktop"}.<br />
       Audio: Linux (native PipeWire) · Windows/macOS (cpal).<br />
       MIT licensed.
     </p>
