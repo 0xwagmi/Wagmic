@@ -173,7 +173,7 @@ async fn create_virtual_mic() -> Result<MicStatus, String> {
 }
 
 /// Install a PipeWire drop-in so the virtual mic is created by the daemon from
-/// boot on, and survives Wagmify quitting. (Windows/macOS: not supported.)
+/// boot on, and survives Wagmic quitting. (Windows/macOS: not supported.)
 #[tauri::command]
 async fn install_virtual_mic() -> Result<MicStatus, String> {
     tauri::async_runtime::spawn_blocking(virtualmic::install_persistent)
@@ -450,7 +450,7 @@ static LINK_CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, (St
 /// Resolve a page URL to a direct audio stream plus a title, without downloading.
 fn resolve_link(url: &str) -> Result<(String, String), String> {
     let (bin, _version) = crate::download::ytdlp().ok_or_else(|| {
-        "yt-dlp is missing — open Import once to let Wagmify fetch it".to_string()
+        "yt-dlp is missing — open Import once to let Wagmic fetch it".to_string()
     })?;
     let mut cmd = std::process::Command::new(bin);
     audio_core::proc::quiet(&mut cmd);
@@ -811,7 +811,7 @@ fn search_and_resolve(
     n: u32,
 ) -> Result<Vec<Candidate>, String> {
     let (bin, _) = crate::download::ytdlp().ok_or_else(|| {
-        "yt-dlp is missing — open Import once to let Wagmify fetch it".to_string()
+        "yt-dlp is missing — open Import once to let Wagmic fetch it".to_string()
     })?;
     let query = format!("ytsearch{n}:{artist} {title}");
     let mut cmd = std::process::Command::new(bin);
@@ -1103,7 +1103,7 @@ async fn online_lookup(artist: String, title: String) -> Result<Option<Lookup>, 
     .map_err(|e| e.to_string())?
 }
 
-/// Show (or stop showing) what Wagmify is doing in the Discord member list.
+/// Show (or stop showing) what Wagmic is doing in the Discord member list.
 /// Passing nothing clears the presence; the toggle in Settings decides whether
 /// the frontend ever calls this with a value.
 #[tauri::command]
@@ -1958,7 +1958,7 @@ fn set_hotkeys(app: tauri::AppHandle, accelerators: Vec<String>) -> Result<Vec<S
         keep
     });
     if failed {
-        return Err("Could not release an old shortcut. Retry or restart Wagmify.".into());
+        return Err("Could not release an old shortcut. Retry or restart Wagmic.".into());
     }
     let mut seen = std::collections::HashSet::new();
     Ok(requested
@@ -2059,8 +2059,8 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::Manager;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let show = MenuItem::with_id(app, "show", "Show Wagmify", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Wagmify", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show Wagmic", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Wagmic", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &sep, &quit])?;
 
@@ -2070,7 +2070,7 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         ))?)
         // macOS renders "template" icons in the menu bar's own colour
         .icon_as_template(true)
-        .tooltip("Wagmify")
+        .tooltip("Wagmic")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -2093,7 +2093,7 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(window) = app.get_webview_window("main") {
         hide_on_close(&window)?;
     }
-    log::info!("tray icon ready; closing the window keeps Wagmify running");
+    log::info!("tray icon ready; closing the window keeps Wagmic running");
     Ok(())
 }
 
@@ -2137,7 +2137,7 @@ pub fn run() {
         // Everything audio-core logs (device errors, timeline failures) plus
         // panics lands in <app data>/logs, so a user can send one file.
         .plugin(
-            // This file is for Wagmify's own diagnostics, not the decoder's
+            // This file is for Wagmic's own diagnostics, not the decoder's
             // internals: symphonia emits a warning per file it probes, which
             // buried everything else. Third-party crates log errors only.
             tauri_plugin_log::Builder::new()
@@ -2188,7 +2188,7 @@ pub fn run() {
             // record what the app started with.
             let backend = if cfg!(target_os = "linux") { "pipewire" } else { "cpal" };
             log::info!(
-                "Wagmify {} starting ({backend} backend, bus {} Hz / {} ch)",
+                "Wagmic {} starting ({backend} backend, bus {} Hz / {} ch)",
                 env!("CARGO_PKG_VERSION"),
                 fmt.rate,
                 fmt.channels

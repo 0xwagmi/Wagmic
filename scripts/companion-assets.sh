@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turn a clip of the companion into the animated-WebP loops Wagmify ships.
+# Turn a clip of the companion into the animated-WebP loops Wagmic ships.
 #
 #   ./scripts/companion-assets.sh <source.mp4> [out-dir]
 #

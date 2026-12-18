@@ -24,9 +24,9 @@
   const extension = (file: string) => file.split(".").pop() ?? "";
   $: ext = extension(name);
   $: instructions = ext === "AppImage" ? "Allow execution in file properties, then open the AppImage."
-    : ext === "dmg" ? "Quit Wagmify, open the disk image and drag Wagmify into Applications."
-    : ext === "exe" ? "Quit Wagmify and run the saved installer."
-    : "Quit Wagmify and open the package with your software installer.";
+    : ext === "dmg" ? "Quit Wagmic, open the disk image and drag Wagmic into Applications."
+    : ext === "exe" ? "Quit Wagmic and run the saved installer."
+    : "Quit Wagmic and open the package with your software installer.";
 
   onMount(() => {
     name = installers.find(file => file.endsWith(".deb")) ?? installers[0] ?? "";
@@ -58,7 +58,7 @@
   <header>
     <img src="/icon.png" alt="" width="42" height="42" />
     <div>
-      <h2 id="update-title">{saved ? "Download verified" : "Wagmify " + version}</h2>
+      <h2 id="update-title">{saved ? "Download verified" : "Wagmic " + version}</h2>
       <small>{saved ? "SHA-256 matches GitHub" : pro ? "Standard edition · not Pro" : "Update available"}</small>
     </div>
     <button class="close" aria-label="Close" disabled={busy} onclick={() => onClose(!!saved)}>×</button>

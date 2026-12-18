@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Wagmify uses your microphone to mix your voice with sounds when you enable microphone input.</string>
+    <string>Wagmic uses your microphone to mix your voice with sounds when you enable microphone input.</string>
 </dict>
 </plist>

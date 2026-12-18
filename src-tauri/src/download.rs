@@ -224,7 +224,7 @@ pub fn split_error(err: &str) -> (&str, &str) {
 /// The latest published version, from GitHub's release feed.
 pub fn latest_release() -> Result<String, String> {
     let resp = reqwest::blocking::Client::builder()
-        .user_agent(concat!("Wagmify/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Wagmic/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?
@@ -366,7 +366,7 @@ pub fn fetch(
 /// Ask for the headers only, to find out what kind of thing a link points at.
 fn peek_content_type(url: &str) -> Option<String> {
     let client = reqwest::blocking::Client::builder()
-        .user_agent(concat!("Wagmify/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Wagmic/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
         .build()
@@ -396,7 +396,7 @@ pub fn fetch_direct(url: &str, dest_dir: &Path, on_progress: &mut dyn FnMut(f32,
         .map_err(|e| format!("cannot create {}: {e}", dest_dir.display()))?;
 
     let client = reqwest::blocking::Client::builder()
-        .user_agent(concat!("Wagmify/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Wagmic/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(900))
         .build()
@@ -804,7 +804,7 @@ pub fn ensure_ytdlp(
 
     on_progress(0.0, "downloading the downloader");
     let mut resp = reqwest::blocking::Client::builder()
-        .user_agent(concat!("Wagmify/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Wagmic/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?
         .get(&url)
