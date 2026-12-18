@@ -80,7 +80,7 @@
   let micSource = "";
   let micGain = 1.0;
   let retrigger = "layer";
-  // Opt-in: most people use Wagmic for sound, not for a mascot.
+  // Opt-in: most people use Wagmify for sound, not for a mascot.
   let companion = false;
   let denoise = false;
   // Online mode's personal layer (Last.fm); empty = key-less mode
@@ -215,7 +215,7 @@
 
   /**
    * What Discord shows, in one place: the track if Online has one, otherwise the
-   * pads/library voice count, otherwise that Wagmic is open. It only sends when the
+   * pads/library voice count, otherwise that Wagmify is open. It only sends when the
    * text changes, so a paused track does not rewrite the presence on every tick.
    */
   $: if (inTauri) void pushPresence(discord, onlineNow, voices.length);
@@ -268,15 +268,15 @@
     if (on) {
       if (now) {
         details = now.title || "Playing music";
-        state = now.paused ? "Paused" : now.artist || "Wagmic";
+        state = now.paused ? "Paused" : now.artist || "Wagmify";
         started = now.started;
         ends = now.ends;
         image = now.artwork;
       } else if (voiceCount > 0) {
         details = "Playing the soundboard";
-        state = "Wagmic";
+        state = "Wagmify";
       } else {
-        details = "In Wagmic";
+        details = "In Wagmify";
         state = "Soundboard";
       }
     }
@@ -711,7 +711,7 @@
       // HE-AAC / AAC-Main and friends: the mixer can't decode them, but ffmpeg
       // can re-encode a copy that it can.
       if (/unsupported codec|too complex|unsupported feature|decoder/i.test(msg)) {
-        flash(`${s.name} isn't a format Wagmic can decode.`, {
+        flash(`${s.name} isn't a format Wagmify can decode.`, {
           label: "Convert",
           run: () => void convertAndPlay(s),
         });
@@ -1246,9 +1246,9 @@
 <main class:music={!!(libTrack || onlineNow)} class:effects={!!effects.length}>
   <header class="topbar">
     <div class="brand">
-      <img class="logo" src="/icon.png" alt="Wagmic" />
+      <img class="logo" src="/icon.png" alt="Wagmify" />
       <div class="titles">
-        <strong>Wagmic</strong>
+        <strong>Wagmify</strong>
         <AudioSetup {mic} routed={targetOk} {busy}
           output={targetSink?.label ?? "System default"}
           destination={micSink?.label ?? ""}
@@ -1574,7 +1574,7 @@
       }}
     >
       <div slot="startup" class="pref">
-        Open Wagmic to
+        Open Wagmify to
         <Select title="Startup tab" options={startupOptions} value={startup} width="155px"
           onchange={v => { startup = v; savePrefs(); }} />
       </div>
@@ -1772,7 +1772,7 @@
     --text: #e7e9ea;
     --text-2: #c7cbd0;
     --muted: #9691a4;
-    /* keep the Wagmic violet accent instead of X blue */
+    /* keep the Wagmify violet accent instead of X blue */
     --accent: #8b5cf6;
     --accent-2: #b79bff;
     --accent-dim: #2e2350;

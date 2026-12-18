@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Remove Wagmic from your user account.
+# Remove Wagmify from your user account.
 #
 #   ./scripts/uninstall.sh            # remove the app, icons and menu entry
 #   ./scripts/uninstall.sh --purge    # also delete library settings and tools
@@ -92,6 +92,6 @@ if [ "$removed" = "0" ]; then
   warn "nothing was installed in $PREFIX"
 else
   echo
-  ok "Wagmic removed"
+  ok "Wagmify removed"
   echo "  (the repository itself is untouched: $ROOT)"
 fi

@@ -56,7 +56,7 @@ fn highlights(text: &str, version: &str) -> Vec<String> {
 
 fn client() -> Result<Client, String> {
     Client::builder()
-        .user_agent("Wagmic")
+        .user_agent("Wagmify")
         .https_only(true)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(15))
@@ -77,9 +77,7 @@ fn releases(client: &Client, suffix: &str) -> Result<Value, String> {
 }
 
 fn compatible(name: &str, os: &str, arch: &str) -> bool {
-    if !["Wagmic_", "Wagmic-", "Wagmify_", "Wagmify-"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
+    if !name.starts_with("Wagmify")
         || !name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
@@ -206,7 +204,7 @@ pub fn download(
     let Some(file) = app
         .dialog()
         .file()
-        .add_filter("Wagmic installer", &[ext])
+        .add_filter("Wagmify installer", &[ext])
         .set_file_name(name)
         .blocking_save_file()
     else {
@@ -242,19 +240,18 @@ mod tests {
         assert!(parse("v0.1.10") > parse("0.1.9"));
         assert!(!newer("../9.0.0"));
         assert!(compatible("Wagmify_0.3.0_amd64.deb", "linux", "x86_64"));
-        assert!(compatible("Wagmic_0.4.0_amd64.deb", "linux", "x86_64"));
         assert!(compatible(
-            "Wagmic_0.3.0_universal.dmg",
+            "Wagmify_0.3.0_universal.dmg",
             "macos",
             "aarch64"
         ));
         assert!(compatible(
-            "Wagmic_0.3.0_x64-setup.exe",
+            "Wagmify_0.3.0_x64-setup.exe",
             "windows",
             "x86_64"
         ));
-        assert!(!compatible("Wagmic/../x_amd64.deb", "linux", "x86_64"));
-        assert!(!compatible("Wagmic_0.3.0_amd64.deb", "linux", "aarch64"));
+        assert!(!compatible("Wagmify/../x_amd64.deb", "linux", "x86_64"));
+        assert!(!compatible("Wagmify_0.3.0_amd64.deb", "linux", "aarch64"));
     }
     #[test]
     fn notes_only_from_matching_section() {

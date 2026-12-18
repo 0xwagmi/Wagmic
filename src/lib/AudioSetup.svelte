@@ -64,13 +64,13 @@
       <p>Install <b>BlackHole 2ch</b> with Homebrew, then check for devices again.</p>
       <code>brew install blackhole-2ch</code>
     {:else if os === "windows"}
-      <p>Install <b>VB-CABLE</b> and restart Windows if prompted. Choose <b>CABLE Input</b> in Wagmic and <b>CABLE Output</b> in Discord.</p>
+      <p>Install <b>VB-CABLE</b> and restart Windows if prompted. Choose <b>CABLE Input</b> in Wagmify and <b>CABLE Output</b> in Discord.</p>
     {:else}
       <p>Connect a virtual audio device, then check for devices again.</p>
     {/if}
   {:else}
     <div class="route">
-      <span>Wagmic output</span><b>{output}</b>
+      <span>Wagmify output</span><b>{output}</b>
       <span>Discord input</span><b>{mic.source}</b>
     </div>
     {#if !routed}

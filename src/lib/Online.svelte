@@ -979,7 +979,7 @@ onDestroy(() => {
       <div class="notice">
         <TriangleAlert size={14} />
         <div>
-          <strong>Open this in the Wagmic window, not a browser.</strong>
+          <strong>Open this in the Wagmify window, not a browser.</strong>
           <p>The player needs the app's audio engine — a browser tab has none.</p>
         </div>
       </div>
