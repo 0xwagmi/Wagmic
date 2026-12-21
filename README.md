@@ -6,7 +6,11 @@
 
 <p align="center"><strong>Wagmify is now Wagmic.</strong> Your mic. Your sound.</p>
 
-Releases through v0.3.0 still use the Wagmify name. The desktop command remains `wagmify`.
+<p align="center">
+  <a href="https://wagmic.com">Website</a> ·
+  <a href="https://github.com/0xwagmi/Wagmic/releases">Downloads</a> ·
+  <a href="https://github.com/0xwagmi/Wagmic/issues">Report an issue</a>
+</p>
 
 <p align="center"><em>Soundboard and music player that Discord hears as your microphone.</em></p>
 
@@ -45,7 +49,7 @@ a new version is out, once.
 Building this repository gives you **Wagmic Free**. The public source and
 GitHub-generated source archives are MIT-licensed. They do not contain Pro code.
 
-[Official releases](https://github.com/0xwagmi/Wagmify/releases) also host
+[Official releases](https://github.com/0xwagmi/Wagmic/releases) also host
 installers. Releases labelled **Unified** combine Free and optional proprietary
 Pro features in one app. Free requires no account or purchase. The MIT license
 does not cover the proprietary additions. If you want only the open-source
@@ -68,17 +72,19 @@ would otherwise chew up the audio. Per-platform details are in
 
 ## Install
 
+Releases through v0.3.0 use the Wagmify name. The desktop command remains `wagmify`.
+
 Linux, no root, from the latest release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0xwagmi/Wagmify/main/scripts/install-release.sh | bash
+curl -fsSL https://raw.githubusercontent.com/0xwagmi/Wagmic/main/scripts/install-release.sh | bash
 ```
 
 It downloads the `.deb` from the newest release, checks it against `SHA256SUMS`, and
 puts the binary, icons and menu entry in `~/.local`. `--version v0.2.0` pins a
 release; `--appimage` uses the AppImage instead, which is what you want off Debian.
 
-Windows: take `Wagmic_<version>_x64-setup.exe` from the releases page.
+Windows: download the `x64-setup.exe` installer (for example, `Wagmify_0.3.0_x64-setup.exe`).
 
 macOS (experimental): open the universal DMG and drag Wagmic to Applications.
 Install [BlackHole 2ch](https://existential.audio/blackhole/) and select it

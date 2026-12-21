@@ -8,7 +8,7 @@ use std::{
 };
 use tauri_plugin_dialog::DialogExt;
 
-const REPO: &str = "0xwagmi/Wagmify";
+const REPO: &str = "0xwagmi/Wagmic";
 const MAX_SIZE: u64 = 512 * 1024 * 1024;
 type Version = (u64, u64, u64);
 

@@ -26,7 +26,7 @@ if [ -n "$SELF" ]; then
   SELF="$(readlink -f "$SELF")"
   ROOT="$(cd "$(dirname "$SELF")/.." && pwd)" # only used to find icons
 fi
-REPO="${WAGMIFY_REPO:-0xwagmi/Wagmify}"
+REPO="${WAGMIFY_REPO:-0xwagmi/Wagmic}"
 PREFIX="${XDG_DATA_HOME:+$(dirname "$XDG_DATA_HOME")}"
 PREFIX="${PREFIX:-$HOME/.local}"
 VERSION=""
