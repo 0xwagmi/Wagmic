@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## [0.4.0] — Release candidate
+
+- Assign, swap and rename pads, with clearer hotkey conflict warnings.
+- Detect newly connected audio devices without requesting browser camera access.
+- Show helpful Online errors without exposing request URLs.
 
 **Wagmify is now Wagmic.** The logo, settings, music library paths and `wagmify` command stay the same. Visit [wagmic.com](https://wagmic.com).
 
-All notable changes to Wagmify are recorded here. The format follows
+All notable changes to Wagmic are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
