@@ -450,11 +450,8 @@
       <span>Save to</span>
       <div class="pick">
         <select bind:value={folder} title={folder}>
-          {#if dest}<option value={dest}>{dest}</option>{/if}
-          {#if extraFolder && extraFolder !== dest}
-            <option value={extraFolder}>{extraFolder}</option>
-          {/if}
-          {#each folders.filter((f) => f !== dest) as f (f)}
+          <!-- Nested library roots can contribute the same destination twice. -->
+          {#each [...new Set([dest, extraFolder, ...folders].filter(Boolean))] as f (f)}
             <option value={f}>{f}</option>
           {/each}
         </select>
