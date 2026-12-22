@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.1] — 2026-12-22
+
+### Fixed
+- Fix Import popup with nested library folders.
+
+
 ## [0.4.0] — Release candidate
 
 - Assign, swap and rename pads, with clearer hotkey conflict warnings.
