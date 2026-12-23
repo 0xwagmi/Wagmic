@@ -242,7 +242,7 @@ mod tests {
         assert!(parse("v0.1.10") > parse("0.1.9"));
         assert!(!newer("../9.0.0"));
         assert!(compatible("Wagmify_0.3.0_amd64.deb", "linux", "x86_64"));
-        assert!(compatible("Wagmic_0.4.1_amd64.deb", "linux", "x86_64"));
+        assert!(compatible("Wagmic_0.4.2_amd64.deb", "linux", "x86_64"));
         assert!(compatible(
             "Wagmic_0.3.0_universal.dmg",
             "macos",

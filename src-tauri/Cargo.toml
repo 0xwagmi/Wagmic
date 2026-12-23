@@ -1,6 +1,6 @@
 [package]
 name = "wagmify"
-version = "0.4.1"
+version = "0.4.2"
 description = "Wagmic Soundboard — play audio through a virtual mic in Discord"
 authors = ["0xwagmi"]
 edition = "2024"
