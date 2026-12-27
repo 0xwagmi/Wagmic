@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.5] — 2026-12-27
+
+- Shared audio engine updates for the Wagmic 0.4.5 release.
+
+
 ## [0.4.4] — 2026-12-26
 
 - Shared audio engine updates for the Wagmic 0.4.4 release.
